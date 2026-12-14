@@ -30,6 +30,8 @@ impl Env {
             r#"#!/bin/sh
 id=11111111-aaaa
 if [ "$1" = "--resume" ]; then id=$2; echo "resumed-$2-ok"; fi
+if [ "$1" = "--settings" ]; then echo "settings-received: $2"; shift 2; fi
+if [ "$1" = "--permission-mode" ]; then echo "mode-received: $2"; shift 2; fi
 if [ "$1" = "--model" ]; then model=$2; shift 2; fi
 if [ "$1" = "--" ]; then
   # Started as a worker: note the task, and leave a finished transcript.
@@ -575,9 +577,25 @@ fn a_worker_can_get_its_own_worktree_and_handoff() {
     read_until(&mut term, "task-received: Read handoff.md");
 
     // Asking again for the same branch reuses the worktree.
-    let (code, out, err) = paddock(&["spawn", "--worktree", "feature/PROJ-7", "second look"]);
+    // Sandboxed, it may also write the repository's git data, to commit.
+    let (code, out, err) = paddock(&[
+        "spawn",
+        "--sandbox",
+        "--worktree",
+        "feature/PROJ-7",
+        "second look",
+    ]);
     assert_eq!(code, Some(0), "{err}");
     let second = out.trim().to_string();
+    let mut term = env.connect();
+    attach(&mut term, &second);
+    let seen = read_until(&mut term, "task-received: second look");
+    assert!(
+        seen.contains(r#"settings-received: {"sandbox":{"allowUnsandboxedCommands":false"#),
+        "{seen}"
+    );
+    assert!(seen.contains(r#"repo/.git"]"#), "{seen}");
+    assert!(seen.contains("mode-received: acceptEdits"), "{seen}");
 
     // Uncommitted work keeps the worktree; a clean one is removed with its worker.
     std::fs::write(tree.join("wip.txt"), "half done").unwrap();

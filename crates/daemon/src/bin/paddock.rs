@@ -22,6 +22,13 @@ paddock: workers for Paddock
       the current commit, if it does not exist). --handoff copies FILE there
       as handoff.md (a FILE of - reads standard input); the worker is then
       told to read it, so TASK may be left out.
+  paddock spawn --sandbox [--allow-write DIR]... (with any of the above)
+      Run the worker with Claude Code's sandbox on: its shell commands can
+      write only inside its folder (and DIRs you allow), new network hosts
+      need the person's approval, and it cannot retry a command outside the
+      sandbox. Shell commands and file edits in its folder then run without
+      asking. In a worktree, the repository's git data is writable so it can
+      commit.
   paddock wait ID... [--timeout SECONDS]
       Wait until each worker has finished its turn, then print its final
       message. Default timeout 540; exits 2 if any is still working.
@@ -212,6 +219,52 @@ fn take_flag(args: &mut Vec<String>, flag: &str) -> Result<Option<String>, Strin
     Ok(Some(args.remove(at)))
 }
 
+/// Removes a flag that takes no value. True if it was there.
+fn take_switch(args: &mut Vec<String>, flag: &str) -> bool {
+    let before = args.len();
+    args.retain(|a| a != flag);
+    args.len() != before
+}
+
+/// Claude Code arguments that confine a worker to `dir`.
+///
+/// The sandbox covers shell commands only; file edits are held to the folder
+/// by the acceptEdits mode, which still asks about edits outside it.
+fn sandbox_args(dir: &Path, allow_write: &[String]) -> Result<Vec<String>, String> {
+    let mut writable = Vec::new();
+    for extra in allow_write {
+        let path = std::fs::canonicalize(extra)
+            .map_err(|e| format!("--allow-write {extra}: {e}"))?;
+        writable.push(path.to_string_lossy().into_owned());
+    }
+    // A worktree keeps its commits in the main repository's git folder, which
+    // is outside the worktree: without this the worker could not commit.
+    if let Ok(common) = git(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"]) {
+        let common = PathBuf::from(common);
+        let inside = std::fs::canonicalize(dir)
+            .map(|dir| common.starts_with(dir))
+            .unwrap_or(false);
+        if !inside && !common.as_os_str().is_empty() {
+            writable.push(common.to_string_lossy().into_owned());
+        }
+    }
+    let settings = serde_json::json!({
+        "sandbox": {
+            "enabled": true,
+            "failIfUnavailable": true,
+            "autoAllowBashIfSandboxed": true,
+            "allowUnsandboxedCommands": false,
+            "filesystem": { "allowWrite": writable },
+        }
+    });
+    Ok(vec![
+        "--settings".into(),
+        settings.to_string(),
+        "--permission-mode".into(),
+        "acceptEdits".into(),
+    ])
+}
+
 fn run(args: &[String]) -> Result<i32, String> {
     let Some((command, rest)) = args.split_first() else {
         println!("{USAGE}");
@@ -224,6 +277,14 @@ fn run(args: &[String]) -> Result<i32, String> {
                 Some(at) => rest.split_off(at).split_off(1),
                 None => Vec::new(),
             };
+            let sandbox = take_switch(&mut rest, "--sandbox");
+            let mut allow_write = Vec::new();
+            while let Some(dir) = take_flag(&mut rest, "--allow-write")? {
+                allow_write.push(dir);
+            }
+            if !sandbox && !allow_write.is_empty() {
+                return Err("--allow-write only applies with --sandbox".into());
+            }
             let mut name = take_flag(&mut rest, "--name")?;
             let worktree = take_flag(&mut rest, "--worktree")?;
             let base = take_flag(&mut rest, "--base")?;
@@ -272,6 +333,15 @@ fn run(args: &[String]) -> Result<i32, String> {
                     format!("{task}\n\n{read_it}")
                 };
             }
+
+            let claude_args = if sandbox {
+                let mut args = sandbox_args(&dir, &allow_write)?;
+                // The caller's own arguments come last, so they win.
+                args.extend(claude_args);
+                args
+            } else {
+                claude_args
+            };
 
             let parent = std::env::var("PADDOCK_SESSION").ok();
             let msg = ClientMsg::Spawn {

@@ -32,6 +32,10 @@ id=$(paddock spawn --name "short label" "The full task, self-contained.")
 # Optional: another directory, or arguments for claude after --
 paddock spawn --name docs --cwd /path/to/repo "Task..." -- --model sonnet
 
+# Optional: sandboxed. Its shell can write only in its folder (plus any
+# --allow-write DIR), and it works there without asking for permission.
+paddock spawn --sandbox --allow-write ~/.cargo --worktree PROJ-123-slug "Task..."
+
 # Wait for workers to finish their turn and print each one's final message.
 # Exits 2 on timeout (default 540 seconds); just run it again.
 paddock wait "$id"            # or several ids: paddock wait $a $b $c
@@ -91,6 +95,10 @@ it its own worktree and worker:
   a question). The app notifies them; keep waiting, and mention it if it lasts.
 - Workers start in the default permission mode, so the user approves their
   actions. Do not pass flags that bypass permissions unless the user asks.
+- Use `--sandbox` when the user asks for sandboxed or unattended workers. A
+  sandboxed worker cannot push over SSH; push its branch yourself. If its
+  build fails with "Operation not permitted" on a cache folder, tell the
+  user which folder needs `--allow-write`.
 - Workers edit the same files you do. Give them separate areas, or separate
   worktrees, when they change code in parallel.
 - Close workers when their results are in, unless the user wants to keep them.

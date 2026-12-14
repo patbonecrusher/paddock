@@ -90,12 +90,24 @@ Then, in a session inside a repository, ask Claude to "use workers" or to "start
 ```
 paddock spawn [--name NAME] [--cwd DIR] TASK [-- CLAUDE_ARGS...]
 paddock spawn --worktree BRANCH [--base REF] [--handoff FILE] [TASK]
+paddock spawn --sandbox [--allow-write DIR]... (with either form above)
 paddock wait ID... [--timeout SECONDS]     wait for workers, print their final messages
 paddock status ID...
 paddock send ID MESSAGE                    type a follow-up into a worker
 paddock list [--all]
 paddock close [--remove-worktree] ID...
 ```
+
+### Sandboxed workers
+
+`--sandbox` starts the worker with Claude Code's own sandbox turned on, so it can work without asking at every step:
+
+- Shell commands can write only inside the worker's folder, the system temp folder, and any `--allow-write DIR`. In a worktree, the repository's git data is writable too, so the worker can commit.
+- Shell commands and file edits inside the folder run without a prompt. Edits outside it, and network hosts not already allowed, still ask you.
+- The worker cannot retry a command outside the sandbox.
+- SSH and cloud credentials are hidden from its shell, so it cannot `git push` over SSH. Push from the coordinator.
+
+Build tools that keep a cache in your home folder need it allowed, for example `--allow-write ~/.cargo`. This is Claude Code's sandbox, not a container: it limits accidents, and Claude Code's documentation says it is not a security boundary.
 
 ## How it works
 
