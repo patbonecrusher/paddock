@@ -11,6 +11,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import "./style.css";
+import { DEFAULTS, FONT_FAMILY_DEFAULT, loadSettings, onSettings, saveSettings, type Settings } from "./settings";
 
 interface AgentInfo {
   id: string;
@@ -111,25 +112,39 @@ let lastError = "";
 let outdated = "";
 let home = "";
 
+/** Where the text size was kept before there was a Settings window. */
 const FONT_KEY = "paddock.font-size";
-const FONT_DEFAULT = 13;
-/** Terminal text size in pixels. The rest of the window keeps its size. */
-let fontSize = Math.max(8, Math.min(32, Number(localStorage.getItem(FONT_KEY)) || FONT_DEFAULT));
+/** What the Settings window edits. Until the saved ones arrive: the defaults. */
+let settings: Settings = {
+  ...DEFAULTS,
+  fontSize: Math.max(8, Math.min(32, Number(localStorage.getItem(FONT_KEY)) || DEFAULTS.fontSize)),
+};
 
-/** Zooms in (+1), out (-1) or back to the default size (0). */
+/** Zooms the terminal text in (+1), out (-1) or back to the default size (0). */
 function zoom(step: number) {
-  fontSize = step === 0 ? FONT_DEFAULT : Math.max(8, Math.min(32, fontSize + step));
-  localStorage.setItem(FONT_KEY, String(fontSize));
-  applyZoom();
+  const fontSize = step === 0 ? DEFAULTS.fontSize : Math.max(8, Math.min(32, settings.fontSize + step));
+  applySettings({ ...settings, fontSize });
+  void saveSettings(settings);
 }
 
-function applyZoom() {
+function applySettings(next: Settings) {
+  settings = next;
   for (const pane of panes.values()) {
-    pane.term.options.fontSize = fontSize;
+    pane.term.options.fontFamily = settings.fontFamily || FONT_FAMILY_DEFAULT;
+    pane.term.options.fontSize = settings.fontSize;
+    pane.term.options.cursorBlink = settings.cursorBlink;
     // Hidden terminals refit when they are shown.
     if (pane.el.clientWidth > 0 && pane.el.clientHeight > 0) pane.fit.fit();
   }
+  render();
 }
+
+onSettings(applySettings);
+void loadSettings().then((saved) => {
+  // First run with a Settings window: carry over the size chosen by zooming.
+  if (saved) applySettings(saved);
+  else void saveSettings(settings);
+});
 
 function createPane(id: string): Pane {
   const el = document.createElement("div");
@@ -139,12 +154,10 @@ function createPane(id: string): Pane {
   terminals.append(el);
 
   const term = new Terminal({
-    // Nerd Font fallbacks cover the icon glyphs that prompt themes use.
-    fontFamily:
-      '"SF Mono", Menlo, "MesloLGS NF", "MesloLGL Nerd Font Mono", "Hack Nerd Font Mono", "Symbols Nerd Font Mono", monospace',
-    fontSize,
-    cursorBlink: true,
-    scrollback: 10000,
+    fontFamily: settings.fontFamily || FONT_FAMILY_DEFAULT,
+    fontSize: settings.fontSize,
+    cursorBlink: settings.cursorBlink,
+    scrollback: settings.scrollback,
     macOptionIsMeta: true,
     theme: { background: "#16181d", foreground: "#c9ced8" },
   });
@@ -922,7 +935,7 @@ function render() {
     const level = usage.fill === null || usage.fill < 0.7 ? "ok" : usage.fill < 0.9 ? "high" : "full";
     row.meta.dataset.level = level;
     // The same reading as a line along the bottom of the card.
-    row.gauge.hidden = usage.fill === null;
+    row.gauge.hidden = usage.fill === null || !settings.contextLine;
     row.gauge.dataset.level = level;
     const width = `${((usage.fill ?? 0) * 100).toFixed(1)}%`;
     if (row.gaugeFill.style.width !== width) row.gaugeFill.style.width = width;
@@ -1014,6 +1027,7 @@ function trackAttention(next: SessionInfo[]) {
     // A turn only "finishes" if it was seen running.
     if (need.kind === "turn" && before.status !== "busy") continue;
     if (document.hasFocus() && (s.pane_of ?? s.id) === activeId) continue;
+    if (!(need.kind === "turn" ? settings.notifyFinished : settings.notifyAsking)) continue;
     void notify(sessionName(s), need.text);
   }
   for (const id of [...seen.keys()]) {
@@ -1265,5 +1279,4 @@ homeDir()
     render();
   })
   .catch(() => {});
-applyZoom();
 void watch();

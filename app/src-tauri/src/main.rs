@@ -19,7 +19,8 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
-use tauri::State;
+use tauri::menu::{Menu, MenuItemBuilder, PredefinedMenuItem};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri::ipc::{Channel, InvokeResponseBody};
 
 /// Write halves of the daemon connections: one for the session list, and one
@@ -272,9 +273,89 @@ fn spawn_daemon() -> Result<(), String> {
     Ok(())
 }
 
+/// Preferences of the windows, kept beside the daemon's data.
+fn settings_path() -> PathBuf {
+    home_dir().join("app-settings.json")
+}
+
+/// The saved settings, or null when none have been saved yet.
+#[tauri::command]
+fn get_settings() -> serde_json::Value {
+    fs::read(settings_path())
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or(serde_json::Value::Null)
+}
+
+/// Saves the settings and tells every window, so they apply at once.
+#[tauri::command]
+fn set_settings(app: AppHandle, settings: serde_json::Value) -> Result<(), String> {
+    let path = settings_path();
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let text = serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?;
+    // Written whole, then renamed, so a crash never leaves half a file.
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    app.emit("settings", settings).map_err(|e| e.to_string())
+}
+
+/// Opens the Settings window, or brings it forward if it is already open.
+fn open_settings(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("settings") {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        return;
+    }
+    let built = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
+        .title("Settings")
+        .inner_size(480.0, 500.0)
+        .resizable(false)
+        .minimizable(false)
+        .maximizable(false)
+        .build();
+    if let Err(e) = built {
+        eprintln!("paddock: cannot open the Settings window: {e}");
+    }
+}
+
+/// The standard menu, plus Settings where each platform keeps it.
+fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let menu = Menu::default(app)?;
+    let settings = MenuItemBuilder::with_id("settings", "Settings…")
+        .accelerator("CmdOrCtrl+,")
+        .build(app)?;
+    // The first menu is the application menu on macOS, File elsewhere.
+    if let Some(first) = menu.items()?.first().and_then(|item| item.as_submenu()) {
+        let separator = PredefinedMenuItem::separator(app)?;
+        if cfg!(target_os = "macos") {
+            // After "About Paddock" and its separator.
+            first.insert_items(&[&settings, &separator], 2)?;
+        } else {
+            first.insert_items(&[&settings, &separator], 0)?;
+        }
+    }
+    Ok(menu)
+}
+
 fn main() {
     tauri::Builder::default()
+        .menu(app_menu)
+        .on_menu_event(|app, event| {
+            if event.id() == "settings" {
+                open_settings(app);
+            }
+        })
         .plugin(tauri_plugin_notification::init())
+        .setup(|app| {
+            // For checking the Settings window without a hand on the menu.
+            if std::env::var_os("PADDOCK_OPEN_SETTINGS").is_some() {
+                open_settings(app.handle());
+            }
+            Ok(())
+        })
         .manage(Conns::default())
         .invoke_handler(tauri::generate_handler![
             watch,
@@ -286,7 +367,9 @@ fn main() {
             detach,
             follow,
             unfollow,
-            send_input
+            send_input,
+            get_settings,
+            set_settings
         ])
         .run(tauri::generate_context!())
         .expect("error while running Paddock");

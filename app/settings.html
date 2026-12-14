@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Settings</title>
+  </head>
+  <body class="settings">
+    <form id="settings" autocomplete="off">
+      <h2>Terminal</h2>
+      <label for="fontFamily">Font</label>
+      <div>
+        <input id="fontFamily" type="text" spellcheck="false" placeholder="Default (SF Mono, Menlo)" />
+        <p class="hint">A font installed on this computer, for example JetBrains Mono. Leave empty for the default.</p>
+      </div>
+      <label for="fontSize">Size</label>
+      <div><input id="fontSize" type="number" min="8" max="32" step="1" /> <span class="unit">px</span></div>
+      <label for="scrollback">Scrollback</label>
+      <div>
+        <input id="scrollback" type="number" min="100" max="200000" step="1000" /> <span class="unit">lines</span>
+        <p class="hint">Applies to terminals opened from now on.</p>
+      </div>
+      <span></span>
+      <label class="check"><input id="cursorBlink" type="checkbox" /> Blinking cursor</label>
+
+      <h2>Notifications</h2>
+      <span class="side">Notify when</span>
+      <label class="check"><input id="notifyAsking" type="checkbox" /> A session asks a question or needs permission</label>
+      <span></span>
+      <label class="check"><input id="notifyFinished" type="checkbox" /> A session finishes its turn</label>
+
+      <h2>Sidebar</h2>
+      <span class="side">Session cards</span>
+      <label class="check"><input id="contextLine" type="checkbox" /> Show context use as a line</label>
+
+      <footer><button id="reset" type="button">Restore Defaults</button></footer>
+    </form>
+    <script type="module" src="/src/settings-window.ts"></script>
+  </body>
+</html>
