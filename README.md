@@ -14,6 +14,11 @@ brew install --cask patbonecrusher/tap/paddock
 
 macOS 13 or later, Apple silicon.
 
+**Linux** (x86-64): `.deb` and `.rpm` packages are attached to each
+[release](https://github.com/patbonecrusher/paddock/releases/latest). The Linux build is new: the daemon's tests pass
+there, but the app has had little use, so expect rough edges and please report them. Shortcuts use Ctrl+Shift in
+place of ⌘, and Ctrl+Shift+Alt+D splits down.
+
 ## What it does
 
 - **Real terminals.** Each session is a full terminal (xterm.js) on its own PTY. Split any terminal to the right or
@@ -51,6 +56,8 @@ sessions still show busy and idle, but not "asking". Copy it somewhere on your d
 mkdir -p ~/.local/bin
 cp /Applications/Paddock.app/Contents/Resources/hooks/paddock-hook ~/.local/bin/
 ```
+
+(On Linux the two files are under `/usr/lib/Paddock/`.)
 
 and add it to `~/.claude/settings.json` for these four events:
 
