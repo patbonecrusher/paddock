@@ -20,6 +20,8 @@ export interface Settings {
   notifyFinished: boolean;
   /** Show how full the context is as a line on each card. */
   contextLine: boolean;
+  /** Names given to sidebar projects, by repository folder ("" is Other). */
+  projectNames: Record<string, string>;
 }
 
 export const FONT_SIZE_DEFAULT = 13;
@@ -36,6 +38,7 @@ export const DEFAULTS: Settings = {
   notifyAsking: true,
   notifyFinished: true,
   contextLine: true,
+  projectNames: {},
 };
 
 const clamp = (n: unknown, low: number, high: number, fallback: number) => {
@@ -56,6 +59,11 @@ export function normalize(raw: unknown): Settings {
     notifyAsking: flag(r.notifyAsking, DEFAULTS.notifyAsking),
     notifyFinished: flag(r.notifyFinished, DEFAULTS.notifyFinished),
     contextLine: flag(r.contextLine, DEFAULTS.contextLine),
+    projectNames: Object.fromEntries(
+      Object.entries(r.projectNames && typeof r.projectNames === "object" ? r.projectNames : {}).filter(
+        ([, name]) => typeof name === "string" && name.trim() !== "",
+      ),
+    ),
   };
 }
 

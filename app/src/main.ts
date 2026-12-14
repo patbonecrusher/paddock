@@ -657,6 +657,8 @@ function nest(list: SessionInfo[]): SessionInfo[] {
 
 /** A project's name: its folder, or more of the path when two share a name. */
 function projectName(key: string): string {
+  const given = settings.projectNames[key];
+  if (given) return given;
   if (key === "") return "Other";
   const base = key.split("/").filter(Boolean).pop() ?? key;
   const shared = groups.some((g) => g.key !== key && g.key.split("/").filter(Boolean).pop() === base);
@@ -981,6 +983,43 @@ function updateAgents(row: Row, conversation: string, all: AgentInfo[]) {
   arrange(row.agents, nodes);
 }
 
+/** Turns a project's name into a field. Enter or clicking away keeps the new
+ *  name, Esc drops it, and an empty name brings back the folder's own. */
+function renameProject(key: string, label: HTMLElement) {
+  if (label.querySelector("input")) return;
+  const input = document.createElement("input");
+  input.type = "text";
+  input.spellcheck = false;
+  input.value = projectName(key);
+  label.replaceChildren(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = (keep: boolean) => {
+    if (done) return;
+    done = true;
+    const name = input.value.trim();
+    input.remove();
+    if (keep && name !== projectName(key)) {
+      const projectNames = { ...settings.projectNames };
+      if (name === "") delete projectNames[key];
+      else projectNames[key] = name;
+      settings = { ...settings, projectNames };
+      void saveSettings(settings);
+    }
+    render();
+    focusActive();
+  };
+  input.addEventListener("click", (event) => event.stopPropagation());
+  input.addEventListener("keydown", (event) => {
+    // Keep the app's shortcuts and the terminal out of it.
+    event.stopPropagation();
+    if (event.key === "Enter") finish(true);
+    else if (event.key === "Escape") finish(false);
+  });
+  input.addEventListener("blur", () => finish(true));
+}
+
 /** One header per project, made once and reused. */
 const headers = new Map<string, { item: HTMLElement; name: HTMLElement; count: HTMLElement }>();
 
@@ -990,8 +1029,19 @@ function projectHeader(key: string) {
     const item = el("li", "project");
     const name = el("span", "name");
     const count = el("span", "count");
-    item.append(el("span", "chevron"), name, count);
+    const rename = el("button", "rename");
+    rename.type = "button";
+    rename.textContent = "✎";
+    rename.title = "Rename this project";
+    item.append(el("span", "chevron"), name, rename, count);
+    rename.addEventListener("click", (event) => {
+      event.stopPropagation();
+      renameProject(key, name);
+    });
+    name.addEventListener("dblclick", () => renameProject(key, name));
     item.addEventListener("click", () => {
+      // Not while its name is being typed.
+      if (item.querySelector("input")) return;
       if (!collapsed.delete(key)) collapsed.add(key);
       localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed]));
       render();
@@ -1018,7 +1068,7 @@ function grouped(top: SessionInfo[]): HTMLElement[] {
     const folded = collapsed.has(g.key);
     header.item.classList.toggle("collapsed", folded);
     header.item.title = g.key === "" ? "Sessions outside any git repository" : tilde(g.key);
-    setText(header.name, projectName(g.key));
+    if (!header.name.querySelector("input")) setText(header.name, projectName(g.key));
     setText(header.count, String(g.rows.length));
     // A folded project still says when something inside wants you.
     const marks = g.rows.map((s) => rows.get(s.id)!.item.dataset.attention);

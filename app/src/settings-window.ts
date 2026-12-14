@@ -46,7 +46,8 @@ form.addEventListener("input", () => {
 form.addEventListener("change", () => show(current));
 form.addEventListener("submit", (event) => event.preventDefault());
 document.getElementById("reset")!.addEventListener("click", () => {
-  show({ ...DEFAULTS });
+  // Names given to projects are not this window's to reset.
+  show({ ...DEFAULTS, projectNames: current.projectNames });
   void saveSettings(current);
 });
 window.addEventListener("keydown", (event) => {
