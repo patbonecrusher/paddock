@@ -1,0 +1,8 @@
+target/
+node_modules/
+dist/
+app/src-tauri/gen/
+.DS_Store
+build/
+app/src-tauri/binaries/
+.release.env

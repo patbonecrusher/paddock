@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paddock: a terminal for agentic work</title>
+<meta name="description" content="Paddock is a macOS terminal app for Claude Code. Sessions survive restarts, and every subagent and worker is in view.">
+<meta property="og:title" content="Paddock">
+<meta property="og:description" content="A terminal for agentic work. Sessions survive restarts, and every subagent and worker is in view.">
+<meta property="og:image" content="https://patbonecrusher.github.io/paddock/screenshot.png">
+<link rel="icon" href="icon.png">
+<style>
+  :root {
+    --bg: #14161b; --panel: #1e2128; --border: #2a2e37; --text: #d5d9e2; --muted: #8b92a1;
+    --blue: #6db3ff; --green: #4fb477; --amber: #d9a441;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 17px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--blue); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+  header { text-align: center; padding: 72px 0 40px; }
+  header img { width: 128px; height: 128px; }
+  h1 { font-size: 56px; line-height: 1.1; margin: 12px 0 8px; letter-spacing: -0.02em; }
+  .tagline { font-size: 22px; color: var(--muted); max-width: 640px; margin: 0 auto 32px; }
+  .install {
+    display: inline-flex; align-items: center; gap: 12px; max-width: 100%;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px 12px 18px;
+  }
+  .install code { font: 15px ui-monospace, "SF Mono", Menlo, monospace; white-space: nowrap; overflow-x: auto; }
+  .install button {
+    font: inherit; font-size: 14px; color: var(--text); background: #2d323d; border: 1px solid #3a404c;
+    border-radius: 7px; padding: 4px 12px; cursor: pointer;
+  }
+  .install button:hover { background: #363c49; }
+  .sub { color: var(--muted); font-size: 14px; margin-top: 14px; }
+  .shot { margin: 24px 0 8px; }
+  .shot img { width: 100%; height: auto; display: block; border-radius: 12px; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; padding: 56px 0 24px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 22px 22px 18px; }
+  .card h2 { font-size: 18px; margin: 0 0 6px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15.5px; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; }
+  section.plain { padding: 24px 0; max-width: 760px; margin: 0 auto; }
+  section.plain h2 { font-size: 24px; margin: 0 0 8px; }
+  section.plain p { color: var(--muted); margin: 0 0 12px; }
+  pre {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; overflow-x: auto;
+    font: 14px/1.55 ui-monospace, "SF Mono", Menlo, monospace; color: var(--text);
+  }
+  footer { text-align: center; color: var(--muted); font-size: 14px; padding: 48px 0 64px; }
+  @media (max-width: 560px) { h1 { font-size: 42px; } .tagline { font-size: 19px; } header { padding-top: 48px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <img src="icon.png" alt="">
+    <h1>Paddock</h1>
+    <p class="tagline">A terminal for agentic work with Claude Code. Your sessions survive restarts, and every subagent and worker is in view.</p>
+    <div class="install">
+      <code id="cmd">brew install --cask patbonecrusher/tap/paddock</code>
+      <button type="button" id="copy">Copy</button>
+    </div>
+    <p class="sub">macOS 13 or later, Apple silicon · <a href="https://github.com/patbonecrusher/paddock/releases/latest">Download</a> · <a href="https://github.com/patbonecrusher/paddock">Source on GitHub</a></p>
+  </header>
+
+  <div class="shot">
+    <img src="screenshot.png" width="2200" height="1440"
+         alt="Paddock window: a sidebar listing a coordinator session, its subagents and two workers, beside two split terminals.">
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Sessions that survive</h2>
+      <p>A background daemon owns the terminals. Close the window or reboot: each session comes back in its directory with its scrollback, and Claude Code resumes its conversation.</p>
+    </div>
+    <div class="card">
+      <h2>Every subagent in view</h2>
+      <p>The sidebar lists what each Claude Code session has spawned, with what it is doing, its model and its context use. Click one to read its transcript live.</p>
+    </div>
+    <div class="card">
+      <h2>Workers you can talk to</h2>
+      <p>A coordinator starts workers with the <code>paddock</code> command: full Claude Code sessions in their own terminals, each in its own git worktree if you like. Open one and type to it.</p>
+    </div>
+    <div class="card">
+      <h2><span class="dot" style="background:var(--blue)"></span>Know who is waiting</h2>
+      <p>A row turns blue when a session is asking you something and green when it finished while you were elsewhere. ⌘J jumps to the next one.</p>
+    </div>
+    <div class="card">
+      <h2>Real terminals, split freely</h2>
+      <p>Full terminals on real PTYs. Split any of them to the right or down as often as you like and drag the dividers.</p>
+    </div>
+    <div class="card">
+      <h2>Stays on your Mac</h2>
+      <p>Paddock makes no network requests of its own. It reads the files Claude Code already writes on your disk.</p>
+    </div>
+  </div>
+
+  <section class="plain">
+    <h2>A coordinator and its workers</h2>
+    <p>Inside Paddock, Claude can hand a ticket to a worker in its own worktree, wait for it, and read its report. You can open the worker at any time and steer it yourself.</p>
+<pre>id=$(paddock spawn --worktree PROJ-481-login-retry --handoff handoff.md)
+paddock wait "$id"                      # prints the worker's final message
+paddock send "$id" "Also cover the error paths."
+paddock close --remove-worktree "$id"</pre>
+    <p>Setup for the Claude Code hook and skill is in the <a href="https://github.com/patbonecrusher/paddock#setting-up-claude-code">README</a>.</p>
+  </section>
+
+  <footer>
+    MIT licensed · <a href="https://github.com/patbonecrusher/paddock">github.com/patbonecrusher/paddock</a><br>
+    Paddock is an independent project and is not affiliated with Anthropic.
+  </footer>
+</div>
+<script>
+  document.getElementById("copy").addEventListener("click", function () {
+    navigator.clipboard.writeText(document.getElementById("cmd").textContent).then(() => {
+      this.textContent = "Copied";
+      setTimeout(() => (this.textContent = "Copy"), 1500);
+    });
+  });
+</script>
+</body>
+</html>

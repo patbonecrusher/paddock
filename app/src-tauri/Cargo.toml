@@ -1,0 +1,15 @@
+[package]
+name = "paddock-app"
+version.workspace = true
+edition.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+paddock-proto = { path = "../../crates/proto" }
+tauri = { version = "2", features = [] }
+tauri-plugin-notification = "2"
+serde.workspace = true
+serde_json.workspace = true
+libc.workspace = true

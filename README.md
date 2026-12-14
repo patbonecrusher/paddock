@@ -1,0 +1,125 @@
+# Paddock
+
+A terminal app for agentic work with [Claude Code](https://claude.com/claude-code). It keeps your sessions alive
+across restarts and shows every subagent and worker each one has spawned, so you can run a coordinator and still see,
+and talk to, everything working for it.
+
+**[Project page](https://patbonecrusher.github.io/paddock/)**
+
+![Paddock window](docs/screenshot.png)
+
+```sh
+brew install --cask patbonecrusher/tap/paddock
+```
+
+macOS 13 or later, Apple silicon.
+
+## What it does
+
+- **Real terminals.** Each session is a full terminal (xterm.js) on its own PTY. Split any terminal to the right or
+  down as often as you like and drag the dividers.
+- **Sessions that survive.** A background daemon owns the terminals, so closing the window loses nothing. After a
+  reboot each session comes back in its directory with its scrollback, and a session that was running Claude Code
+  resumes that conversation.
+- **Every subagent in view.** The sidebar lists the subagents of each Claude Code session with what each is doing,
+  its tool-call count, model and context use. Click one to read its transcript live.
+- **Workers you can talk to.** A coordinating Claude can start workers with the bundled `paddock` command: separate
+  Claude Code sessions, each in its own terminal, nested under the coordinator. Open one and type to it directly.
+  `paddock spawn --worktree BRANCH --handoff FILE` gives a worker its own git worktree and a `handoff.md` to start from.
+- **Know who is waiting.** Rows turn blue when a session is asking you something and green when it has finished
+  while you were elsewhere. A notification and a dock badge tell you when the window is in the background, and ⌘J
+  jumps to the next session that is waiting.
+
+## Keys
+
+| Key | Action |
+| --- | --- |
+| ⌘T | New session |
+| ⌘1 … ⌘9 | Switch session |
+| ⌘D / ⇧⌘D | Split right / down |
+| ⌘J | Next session waiting on you |
+| ⌘+ / ⌘− / ⌘0 | Terminal text larger / smaller / default |
+
+## Setting up Claude Code
+
+Two optional pieces make Paddock more useful. Both ship inside the app.
+
+**The hook** tells Paddock when Claude Code is blocked on a permission request or a question. Without it,
+sessions still show busy and idle, but not "asking". Copy it somewhere on your disk:
+
+```sh
+mkdir -p ~/.local/bin
+cp /Applications/Paddock.app/Contents/Resources/hooks/paddock-hook ~/.local/bin/
+```
+
+and add it to `~/.claude/settings.json` for these four events:
+
+```json
+{
+  "hooks": {
+    "Notification":     [{ "hooks": [{ "type": "command", "command": "\"$HOME/.local/bin/paddock-hook\"", "async": true, "timeout": 5 }] }],
+    "PostToolUse":      [{ "hooks": [{ "type": "command", "command": "\"$HOME/.local/bin/paddock-hook\"", "async": true, "timeout": 5 }] }],
+    "Stop":             [{ "hooks": [{ "type": "command", "command": "\"$HOME/.local/bin/paddock-hook\"", "async": true, "timeout": 5 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.local/bin/paddock-hook\"", "async": true, "timeout": 5 }] }]
+  }
+}
+```
+
+The hook does nothing outside Paddock: it exits at once unless the session was started by the app.
+
+**The skill** teaches a coordinating Claude to use `paddock`:
+
+```sh
+mkdir -p ~/.claude/skills/paddock-workers
+cp /Applications/Paddock.app/Contents/Resources/skills/paddock-workers/SKILL.md ~/.claude/skills/paddock-workers/
+```
+
+Then, in a session inside a repository, ask Claude to "use workers" or to "start a worker on ticket PROJ-123".
+
+## The `paddock` command
+
+`paddock` is on the `PATH` of every Paddock session.
+
+```
+paddock spawn [--name NAME] [--cwd DIR] TASK [-- CLAUDE_ARGS...]
+paddock spawn --worktree BRANCH [--base REF] [--handoff FILE] [TASK]
+paddock wait ID... [--timeout SECONDS]     wait for workers, print their final messages
+paddock status ID...
+paddock send ID MESSAGE                    type a follow-up into a worker
+paddock list [--all]
+paddock close [--remove-worktree] ID...
+```
+
+## How it works
+
+```
+Paddock.app ──┐
+paddock ────────────┼── unix socket ── paddock-daemon ── PTYs ── your shells and Claude Code
+```
+
+The daemon is started by the app on first launch and keeps running when the window closes. It stores its state in
+`~/.paddock/` (sessions, scrollback, hook events, log). Set `PADDOCK_HOME` to use another directory.
+
+To learn about Claude Code sessions and subagents the daemon reads files Claude Code writes under `~/.claude`
+(`sessions/`, and the transcripts in `projects/`). These are not a documented interface, so a Claude Code update
+can change them; the daemon reads them defensively and shows less rather than failing.
+
+Everything stays on your machine. Paddock makes no network requests of its own.
+
+## Building from source
+
+Needs Rust, Node 22 and the Xcode command-line tools.
+
+```sh
+cd app && npm install
+npm run tauri dev          # run from source
+cd .. && cargo test        # protocol and daemon tests
+./build.sh                 # build/Paddock.app, ad-hoc signed
+```
+
+Layout: `crates/proto` (wire protocol), `crates/daemon` (the daemon and `paddock`), `app` (the Tauri app and its
+TypeScript interface), `hooks` and `skills` (the Claude Code pieces above).
+
+## License
+
+MIT. See [LICENSE](LICENSE).

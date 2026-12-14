@@ -1,0 +1,14 @@
+#!/bin/sh
+# description: Claude Code hook that tells Paddock when a session needs you.
+#
+# Registered for a few Claude Code hook events. It saves the latest event for
+# the Paddock session it runs in; the Paddock daemon reads that file.
+# Outside a Paddock terminal it does nothing.
+
+[ -n "${PADDOCK_SESSION:-}" ] || exit 0
+dir="${PADDOCK_HOME:-$HOME/.paddock}/events"
+mkdir -p "$dir" 2>/dev/null || exit 0
+tmp="$dir/.$PADDOCK_SESSION.$$"
+# Written whole, then renamed, so the daemon never reads half an event.
+cat >"$tmp" 2>/dev/null && mv -f "$tmp" "$dir/$PADDOCK_SESSION.json" 2>/dev/null
+exit 0

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Paddock</title>
+  </head>
+  <body>
+    <aside id="sidebar">
+      <header>
+        <span>Sessions</span>
+        <button id="waiting" type="button" title="Go to the next session waiting on you (⌘J)" hidden></button>
+        <button id="new" type="button" title="New session (⌘T)">+</button>
+      </header>
+      <ul id="sessions"></ul>
+    </aside>
+    <main>
+      <div id="terminals">
+        <div id="empty" hidden>
+          <p>No sessions.</p>
+          <button id="new-empty" type="button">New session</button>
+        </div>
+      </div>
+      <footer id="status">
+        <span id="dot"></span>
+        <span id="state">connecting</span>
+        <span id="detail"></span>
+      </footer>
+    </main>
+    <aside id="feed" hidden>
+      <header>
+        <span id="feed-dot" class="dot"></span>
+        <div class="text">
+          <div id="feed-title" class="title"></div>
+          <div id="feed-sub" class="sub"></div>
+        </div>
+        <button id="feed-close" type="button" title="Close (Esc)">×</button>
+      </header>
+      <div id="feed-body"></div>
+      <form id="feed-form">
+        <textarea
+          id="feed-input"
+          rows="2"
+          placeholder="Message this subagent. The coordinator passes it on."
+        ></textarea>
+        <button id="feed-send" type="submit">Send</button>
+      </form>
+    </aside>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

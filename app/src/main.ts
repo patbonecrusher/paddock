@@ -1,0 +1,1244 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { homeDir } from "@tauri-apps/api/path";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import {
+  isPermissionGranted,
+  requestPermission,
+  sendNotification,
+} from "@tauri-apps/plugin-notification";
+import { FitAddon } from "@xterm/addon-fit";
+import { WebglAddon } from "@xterm/addon-webgl";
+import { Terminal } from "@xterm/xterm";
+import "@xterm/xterm/css/xterm.css";
+import "./style.css";
+
+interface AgentInfo {
+  id: string;
+  agent_type: string | null;
+  description: string | null;
+  depth: number;
+  status: "running" | "done" | "stopped";
+  activity: string | null;
+  tools: number;
+  model?: string | null;
+  context_tokens?: number | null;
+}
+
+interface ClaudeInfo {
+  session_id: string;
+  name: string | null;
+  status: string | null;
+  /** The prompt Claude Code is blocked on, if any. */
+  waiting: string | null;
+  /** The subagent that prompt comes from, when known. */
+  waiting_agent?: string | null;
+  model?: string | null;
+  context_tokens?: number | null;
+  context_window?: number | null;
+  effort?: string | null;
+  activity: string | null;
+  agents: AgentInfo[];
+}
+
+interface SessionInfo {
+  id: string;
+  /** The session that spawned this one as a worker. */
+  parent?: string | null;
+  name?: string | null;
+  branch?: string | null;
+  /** Set for an extra terminal shown inside another session's view. */
+  pane_of?: string | null;
+  cwd: string;
+  running: boolean;
+  pid: number | null;
+  command: string | null;
+  claude: ClaudeInfo | null;
+}
+
+type FeedEntry =
+  | { kind: "prompt"; text: string; time: string | null }
+  | { kind: "text"; text: string; time: string | null }
+  | { kind: "tool"; id: string; name: string; summary: string; input: string; time: string | null }
+  | { kind: "result"; id: string; text: string; error: boolean };
+
+type UiEvent =
+  | { type: "sessions"; sessions: SessionInfo[] }
+  | { type: "created"; session: string }
+  | { type: "attached"; session: string; pid: number | null; started: boolean }
+  | { type: "exited"; session: string; code: number | null }
+  | { type: "feed"; reset: boolean; entries: FeedEntry[] }
+  | { type: "error"; message: string }
+  | { type: "disconnected" }
+  | { type: "outdated"; daemon: number; app: number };
+
+/** One session's terminal. It stays alive while hidden so switching is instant. */
+interface Pane {
+  id: string;
+  el: HTMLElement;
+  term: Terminal;
+  fit: FitAddon;
+  /** Bumped on every attach so callbacks from an older connection are ignored. */
+  gen: number;
+  state: "idle" | "attaching" | "attached";
+  /** True until the replayed history has been drawn. Old output can contain
+   *  questions to the terminal, and the answers must not be typed into the
+   *  session as if they were new. */
+  replaying: boolean;
+}
+
+const RETRY_MS = 1000;
+/** Finished subagents shown per session before the rest are folded away. */
+const FINISHED_SHOWN = 5;
+const ACTIVE_KEY = "paddock.active";
+
+const list = document.getElementById("sessions")!;
+const terminals = document.getElementById("terminals")!;
+const empty = document.getElementById("empty")!;
+const dot = document.getElementById("dot")!;
+const stateLabel = document.getElementById("state")!;
+const detail = document.getElementById("detail")!;
+
+const panes = new Map<string, Pane>();
+let sessions: SessionInfo[] = [];
+let activeId = localStorage.getItem(ACTIVE_KEY);
+let connected = false;
+/** Bumped on every watch so events from an older connection are ignored. */
+let watchGen = 0;
+let lastError = "";
+/** Set when the daemon speaks another protocol version; nothing will work until it restarts. */
+let outdated = "";
+let home = "";
+
+const FONT_KEY = "paddock.font-size";
+const FONT_DEFAULT = 13;
+/** Terminal text size in pixels. The rest of the window keeps its size. */
+let fontSize = Math.max(8, Math.min(32, Number(localStorage.getItem(FONT_KEY)) || FONT_DEFAULT));
+
+/** Zooms in (+1), out (-1) or back to the default size (0). */
+function zoom(step: number) {
+  fontSize = step === 0 ? FONT_DEFAULT : Math.max(8, Math.min(32, fontSize + step));
+  localStorage.setItem(FONT_KEY, String(fontSize));
+  applyZoom();
+}
+
+function applyZoom() {
+  for (const pane of panes.values()) {
+    pane.term.options.fontSize = fontSize;
+    // Hidden terminals refit when they are shown.
+    if (pane.el.clientWidth > 0 && pane.el.clientHeight > 0) pane.fit.fit();
+  }
+}
+
+function createPane(id: string): Pane {
+  const el = document.createElement("div");
+  el.className = "pane";
+  // In the document from the start, so the terminal can measure itself; the
+  // session's view then moves it into its place.
+  terminals.append(el);
+
+  const term = new Terminal({
+    // Nerd Font fallbacks cover the icon glyphs that prompt themes use.
+    fontFamily:
+      '"SF Mono", Menlo, "MesloLGS NF", "MesloLGL Nerd Font Mono", "Hack Nerd Font Mono", "Symbols Nerd Font Mono", monospace',
+    fontSize,
+    cursorBlink: true,
+    scrollback: 10000,
+    macOptionIsMeta: true,
+    theme: { background: "#16181d", foreground: "#c9ced8" },
+  });
+  const fit = new FitAddon();
+  term.loadAddon(fit);
+  term.open(el);
+  try {
+    const webgl = new WebglAddon();
+    webgl.onContextLoss(() => webgl.dispose());
+    term.loadAddon(webgl);
+  } catch {
+    // The DOM renderer is the fallback.
+  }
+
+  const pane: Pane = { id, el, term, fit, gen: 0, state: "idle", replaying: false };
+  term.onData((data) => {
+    if (pane.state === "attached" && !pane.replaying) void invoke("pty_write", { session: id, data });
+  });
+  term.onResize(({ cols, rows }) => {
+    if (pane.state === "attached") void invoke("pty_resize", { session: id, cols, rows });
+  });
+  // Refit whenever its share of the window changes: a divider dragged, the
+  // feed opened, the window resized, its view shown.
+  new ResizeObserver(() => {
+    if (panes.get(id) === pane && el.clientWidth > 0 && el.clientHeight > 0) fit.fit();
+  }).observe(el);
+  panes.set(id, pane);
+  return pane;
+}
+
+function removePane(pane: Pane) {
+  pane.gen++;
+  pane.term.dispose();
+  pane.el.remove();
+  panes.delete(pane.id);
+  void invoke("detach", { session: pane.id });
+}
+
+async function attachPane(pane: Pane) {
+  const gen = ++pane.gen;
+  pane.state = "attaching";
+  lastError = "";
+  // The daemon replays the scrollback, so start from an empty screen.
+  pane.term.reset();
+
+  const onData = new Channel<ArrayBuffer>();
+  // The first frame after attaching is the replay.
+  pane.replaying = true;
+  let first = true;
+  onData.onmessage = (chunk) => {
+    if (gen !== pane.gen) return;
+    if (first) {
+      first = false;
+      pane.term.write(new Uint8Array(chunk), () => {
+        if (gen === pane.gen) pane.replaying = false;
+      });
+    } else {
+      pane.term.write(new Uint8Array(chunk));
+    }
+  };
+  const onEvent = new Channel<UiEvent>();
+  onEvent.onmessage = (event) => {
+    if (gen !== pane.gen) return;
+    if (event.type === "attached") {
+      pane.state = "attached";
+    } else if (event.type === "error") {
+      pane.state = "idle";
+      lastError = event.message;
+    } else if (event.type === "exited" || event.type === "disconnected") {
+      // Either the session list drops it, or the watch connection reconnects.
+      pane.state = "idle";
+    }
+    renderStatus();
+  };
+
+  try {
+    await invoke("attach", {
+      session: pane.id,
+      cols: pane.term.cols,
+      rows: pane.term.rows,
+      onData,
+      onEvent,
+    });
+  } catch (err) {
+    if (gen !== pane.gen) return;
+    pane.state = "idle";
+    lastError = String(err);
+  }
+  renderStatus();
+}
+
+// --- Split terminals ----------------------------------------------------------
+
+/** How a session's terminals are arranged: one terminal, or a row or column
+ *  of arrangements with their relative sizes. */
+type Layout = { leaf: string } | { dir: "row" | "col"; kids: Layout[]; sizes: number[] };
+
+const LAYOUT_KEY = "paddock.layouts";
+/** Arrangements of sessions that have more than one terminal, by session. */
+const layouts: Record<string, Layout> = JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? "{}");
+/** The element showing each session's terminals, and the arrangement it was built from. */
+const views = new Map<string, HTMLElement>();
+const built = new Map<string, string>();
+/** The terminal that has the keyboard in each session. */
+const focused = new Map<string, string>();
+/** A split that was asked for and whose new terminal has not appeared yet. */
+let pendingSplit: { host: string; target: string; dir: "row" | "col" } | null = null;
+
+function saveLayouts() {
+  localStorage.setItem(LAYOUT_KEY, JSON.stringify(layouts));
+}
+
+/** The sessions listed in the sidebar: everything but extra terminals. */
+function tops(): SessionInfo[] {
+  return sessions.filter((s) => !s.pane_of);
+}
+
+/** The session whose view shows terminal `id`. */
+function hostOf(id: string): string {
+  return sessions.find((s) => s.id === id)?.pane_of ?? id;
+}
+
+function layoutOf(host: string): Layout {
+  return layouts[host] ?? { leaf: host };
+}
+
+function leaves(node: Layout): string[] {
+  return "leaf" in node ? [node.leaf] : node.kids.flatMap(leaves);
+}
+
+/** Drops terminals that no longer exist, folding away splits left with one side. */
+function prune(node: Layout, keep: Set<string>): Layout | null {
+  if ("leaf" in node) return keep.has(node.leaf) ? node : null;
+  const kids: Layout[] = [];
+  const sizes: number[] = [];
+  node.kids.forEach((kid, i) => {
+    const kept = prune(kid, keep);
+    if (kept) {
+      kids.push(kept);
+      sizes.push(node.sizes[i] ?? 1);
+    }
+  });
+  if (kids.length === 0) return null;
+  if (kids.length === 1) return kids[0];
+  node.kids = kids;
+  node.sizes = sizes;
+  return node;
+}
+
+/** Puts terminal `id` beside `target`, taking half of its space. */
+function place(node: Layout, target: string, id: string, dir: "row" | "col"): Layout {
+  if ("leaf" in node) {
+    return node.leaf === target ? { dir, kids: [node, { leaf: id }], sizes: [1, 1] } : node;
+  }
+  const at = node.kids.findIndex((kid) => "leaf" in kid && kid.leaf === target);
+  if (at >= 0 && node.dir === dir) {
+    const half = node.sizes[at] / 2;
+    node.sizes[at] = half;
+    node.kids.splice(at + 1, 0, { leaf: id });
+    node.sizes.splice(at + 1, 0, half);
+  } else {
+    node.kids = node.kids.map((kid) => place(kid, target, id, dir));
+  }
+  return node;
+}
+
+/** Brings every arrangement in line with the terminals that exist. Returns
+ *  true when a split that was asked for has just been placed. */
+function reconcile(): boolean {
+  const top = tops();
+  let placed = false;
+  // A session whose first terminal closed lives on under another id.
+  for (const key of Object.keys(layouts)) {
+    if (top.some((s) => s.id === key)) continue;
+    const heir = top.find((s) => leaves(layouts[key]).includes(s.id));
+    if (heir && !layouts[heir.id]) {
+      layouts[heir.id] = layouts[key];
+      const focus = focused.get(key);
+      if (focus) focused.set(heir.id, focus);
+      if (activeId === key) activeId = heir.id;
+    }
+    delete layouts[key];
+  }
+  for (const host of top) {
+    const members = [host.id, ...sessions.filter((s) => s.pane_of === host.id).map((s) => s.id)];
+    let tree = prune(layoutOf(host.id), new Set(members)) ?? { leaf: host.id };
+    for (const id of members) {
+      if (leaves(tree).includes(id)) continue;
+      const split = pendingSplit;
+      if (split && split.host === host.id && id !== host.id && leaves(tree).includes(split.target)) {
+        tree = place(tree, split.target, id, split.dir);
+        focused.set(host.id, id);
+        pendingSplit = null;
+        placed = true;
+      } else {
+        // Not asked for from here (another window, an older layout): add it at the side.
+        tree = { dir: "row", kids: [tree, { leaf: id }], sizes: [3, 1] };
+      }
+    }
+    if ("leaf" in tree) delete layouts[host.id];
+    else layouts[host.id] = tree;
+  }
+  saveLayouts();
+  for (const [host, view] of [...views]) {
+    if (!top.some((s) => s.id === host)) {
+      view.remove();
+      views.delete(host);
+      built.delete(host);
+      focused.delete(host);
+    }
+  }
+  return placed;
+}
+
+/** A terminal's hover buttons: split right, split down, close. */
+function paneTools(host: string, id: string): HTMLElement {
+  const tools = el("div", "tools");
+  const button = (label: string, title: string, className: string, act: (b: HTMLButtonElement) => void) => {
+    const b = el("button", className);
+    b.type = "button";
+    b.textContent = label;
+    b.title = title;
+    // Keep the keyboard in the terminal.
+    b.addEventListener("mousedown", (event) => event.preventDefault());
+    b.addEventListener("click", (event) => {
+      event.stopPropagation();
+      act(b);
+    });
+    tools.append(b);
+    return b;
+  };
+  button("◫", "Split right (⌘D)", "", () => split("row", host, id));
+  button("⊟", "Split down (⇧⌘D)", "", () => split("col", host, id));
+  const close = button("×", "Close this terminal", "x", () => {
+    const s = sessions.find((x) => x.id === id);
+    const busy = s?.running && (s.command !== null || s.claude !== null);
+    if (busy && !close.classList.contains("confirm")) {
+      close.classList.add("confirm");
+      close.textContent = "close?";
+      return;
+    }
+    void invoke("close_session", { session: id });
+  });
+  tools.addEventListener("mouseleave", () => {
+    close.classList.remove("confirm");
+    close.textContent = "×";
+  });
+  return tools;
+}
+
+/** Lets the divider after child `i` of a split be dragged. */
+function makeGutter(host: string, node: Extract<Layout, { dir: string }>, i: number): HTMLElement {
+  const gutter = el("div", "gutter");
+  gutter.addEventListener("pointerdown", (down) => {
+    const a = gutter.previousElementSibling as HTMLElement;
+    const b = gutter.nextElementSibling as HTMLElement;
+    const across = node.dir === "row";
+    const sizeA = across ? a.offsetWidth : a.offsetHeight;
+    const total = sizeA + (across ? b.offsetWidth : b.offsetHeight);
+    const weight = node.sizes[i] + node.sizes[i + 1];
+    const start = across ? down.clientX : down.clientY;
+    const least = Math.min(60, total / 2);
+    down.preventDefault();
+    gutter.setPointerCapture(down.pointerId);
+    gutter.classList.add("dragging");
+
+    const move = (event: PointerEvent) => {
+      const moved = (across ? event.clientX : event.clientY) - start;
+      const next = Math.max(least, Math.min(total - least, sizeA + moved));
+      node.sizes[i] = (weight * next) / total;
+      node.sizes[i + 1] = weight - node.sizes[i];
+      a.style.flex = `${node.sizes[i]} 1 0px`;
+      b.style.flex = `${node.sizes[i + 1]} 1 0px`;
+    };
+    const up = () => {
+      gutter.removeEventListener("pointermove", move);
+      gutter.removeEventListener("pointerup", up);
+      gutter.removeEventListener("pointercancel", up);
+      gutter.classList.remove("dragging");
+      saveLayouts();
+      built.set(host, JSON.stringify(layoutOf(host)));
+    };
+    gutter.addEventListener("pointermove", move);
+    gutter.addEventListener("pointerup", up);
+    gutter.addEventListener("pointercancel", up);
+  });
+  return gutter;
+}
+
+function buildNode(host: string, node: Layout): HTMLElement {
+  if ("leaf" in node) {
+    const id = node.leaf;
+    const cell = el("div", "cell");
+    cell.dataset.id = id;
+    const pane = panes.get(id) ?? createPane(id);
+    cell.append(pane.el, paneTools(host, id));
+    // Capture phase: the terminal handles the click itself afterwards.
+    cell.addEventListener("mousedown", () => markFocus(host, id), true);
+    return cell;
+  }
+  const box = el("div", "split");
+  box.dataset.dir = node.dir;
+  node.kids.forEach((kid, i) => {
+    if (i > 0) box.append(makeGutter(host, node, i - 1));
+    const child = buildNode(host, kid);
+    child.style.flex = `${node.sizes[i]} 1 0px`;
+    box.append(child);
+  });
+  return box;
+}
+
+/** Builds or rebuilds a session's view if its arrangement changed. */
+function syncView(host: string): boolean {
+  const tree = layoutOf(host);
+  const shape = JSON.stringify(tree);
+  let view = views.get(host);
+  if (view && built.get(host) === shape) return false;
+  if (!view) {
+    view = el("div", "view");
+    view.hidden = true;
+    terminals.append(view);
+    views.set(host, view);
+  }
+  view.classList.toggle("multi", !("leaf" in tree));
+  view.replaceChildren(buildNode(host, tree));
+  built.set(host, shape);
+  markFocus(host, focusedPane(host));
+  return true;
+}
+
+/** The terminal that has, or should get, the keyboard in a session. */
+function focusedPane(host: string): string {
+  const all = leaves(layoutOf(host));
+  const id = focused.get(host);
+  return id && all.includes(id) ? id : all[0];
+}
+
+function markFocus(host: string, id: string) {
+  focused.set(host, id);
+  for (const cell of views.get(host)?.querySelectorAll<HTMLElement>(".cell") ?? []) {
+    cell.classList.toggle("focused", cell.dataset.id === id);
+  }
+  renderStatus();
+}
+
+function focusActive() {
+  if (activeId) panes.get(focusedPane(activeId))?.term.focus();
+}
+
+/** Makes sure the active session's terminals are built, sized and attached. */
+function showActive(grabFocus: boolean) {
+  if (!activeId) return;
+  const host = activeId;
+  const rebuilt = syncView(host);
+  for (const [id, view] of views) view.hidden = id !== host;
+  for (const id of leaves(layoutOf(host))) {
+    const pane = panes.get(id);
+    if (!pane) continue;
+    if (pane.state === "idle" && connected) {
+      pane.fit.fit();
+      void attachPane(pane);
+    }
+  }
+  // Rebuilding moves the terminals, which drops the keyboard focus.
+  if (grabFocus || rebuilt) focusActive();
+}
+
+/** Shows a session, attaching it (which starts or restores it) if needed.
+ *  Given one of a session's extra terminals, shows the session with the
+ *  keyboard in that terminal. */
+function activate(id: string) {
+  const host = hostOf(id);
+  activeId = host;
+  localStorage.setItem(ACTIVE_KEY, host);
+  if (id !== host) focused.set(host, id);
+  // Looking at a session is reading what it had for you.
+  for (const s of sessions) if ((s.pane_of ?? s.id) === host) unread.delete(s.id);
+  showActive(true);
+  markFocus(host, focusedPane(host));
+  render();
+}
+
+function newSession() {
+  const cwd = sessions.find((s) => s.id === activeId)?.cwd ?? null;
+  invoke("create_session", { cwd, paneOf: null }).catch((err) => {
+    lastError = String(err);
+    renderStatus();
+  });
+}
+
+/** Opens another terminal beside (`row`) or below (`col`) one of a session's. */
+function split(dir: "row" | "col", host = activeId, target = host ? focusedPane(host) : null) {
+  if (!host || !target || !connected) return;
+  const cwd = sessions.find((s) => s.id === target)?.cwd ?? null;
+  pendingSplit = { host, target, dir };
+  invoke("create_session", { cwd, paneOf: host }).catch((err) => {
+    pendingSplit = null;
+    lastError = String(err);
+    renderStatus();
+  });
+}
+
+/** How deep each session sits under the one that spawned it. */
+const depths = new Map<string, number>();
+
+/** Puts each worker right after its coordinator, and records the nesting. */
+function nest(list: SessionInfo[]): SessionInfo[] {
+  const out: SessionInfo[] = [];
+  depths.clear();
+  const place = (s: SessionInfo, depth: number) => {
+    if (depths.has(s.id)) return;
+    depths.set(s.id, depth);
+    out.push(s);
+    for (const child of list) if (child.parent === s.id) place(child, depth + 1);
+  };
+  for (const s of list) if (!s.parent || !list.some((p) => p.id === s.parent)) place(s, 0);
+  for (const s of list) place(s, 0);
+  return out;
+}
+
+function onSessions(next: SessionInfo[]) {
+  next = nest(next);
+  trackAttention(next);
+  sessions = next;
+  for (const pane of [...panes.values()]) {
+    if (!next.some((s) => s.id === pane.id)) removePane(pane);
+  }
+  const placed = reconcile();
+  const top = tops();
+  if (!top.some((s) => s.id === activeId)) {
+    activeId = top[0]?.id ?? null;
+  }
+  if (activeId) {
+    const view = views.get(activeId);
+    if (!view || view.hidden) activate(activeId);
+    // Also after a reconnect, when the terminals are stale and must attach again.
+    else showActive(placed);
+  }
+  render();
+}
+
+async function watch() {
+  const gen = ++watchGen;
+  outdated = "";
+  const onEvent = new Channel<UiEvent>();
+  onEvent.onmessage = (event) => {
+    if (gen !== watchGen) return;
+    switch (event.type) {
+      case "sessions": {
+        const reconnected = !connected;
+        connected = true;
+        onSessions(event.sessions);
+        if (reconnected && followed) openFeed(followed.session, followed.agent);
+        break;
+      }
+      case "created":
+        // An extra terminal was put in place when the session list announced it.
+        if (!sessions.find((s) => s.id === event.session)?.pane_of) {
+          pendingSplit = null;
+          activate(event.session);
+        }
+        break;
+      case "error":
+        lastError = event.message;
+        renderStatus();
+        break;
+      case "disconnected":
+        lostDaemon("lost the daemon, reconnecting");
+        break;
+      case "outdated":
+        outdated = `the running daemon is from another build (protocol ${event.daemon}, app ${event.app}). Run: pkill paddock-daemon (this ends its shells)`;
+        renderStatus();
+        break;
+    }
+  };
+  try {
+    await invoke("watch", { onEvent });
+  } catch (err) {
+    if (gen === watchGen) lostDaemon(String(err));
+  }
+}
+
+function lostDaemon(message: string) {
+  connected = false;
+  lastError = message;
+  for (const pane of panes.values()) {
+    pane.gen++;
+    pane.state = "idle";
+  }
+  renderStatus();
+  const gen = watchGen;
+  window.setTimeout(() => {
+    if (gen === watchGen) void watch();
+  }, RETRY_MS);
+}
+
+function tilde(path: string): string {
+  return home && (path === home || path.startsWith(home + "/")) ? "~" + path.slice(home.length) : path;
+}
+
+function describe(s: SessionInfo): { title: string; sub: string; state: string } {
+  const dir = s.branch ? `${tilde(s.cwd)} ⎇ ${s.branch}` : tilde(s.cwd);
+  const base = s.name ?? dir.split("/").filter(Boolean).pop() ?? dir;
+  if (!s.running) {
+    const sub = s.claude ? `${dir} · resumes claude` : `${dir} · stopped`;
+    return { title: base, sub, state: "stopped" };
+  }
+  if (s.claude) {
+    const need = attention(s);
+    const busy = s.claude.status === "busy";
+    let doing = busy ? (s.claude.activity ?? "working") : (s.claude.status ?? "running");
+    let state = busy ? "busy" : "running";
+    if (need?.kind === "approval") {
+      doing = need.text;
+      state = "approval";
+    } else if (need?.kind === "turn") {
+      doing = "your turn";
+      state = "turn";
+    }
+    return { title: s.name ?? s.claude.name ?? "claude", sub: `${dir} · ${doing}`, state };
+  }
+  return { title: base, sub: s.command ? `${dir} · ${s.command}` : dir, state: "running" };
+}
+
+/** "claude-fable-5-2" as "fable-5-2". */
+function shortModel(model: string): string {
+  return model.replace(/^claude-/, "");
+}
+
+/** 293607 as "294k", 1000000 as "1M". */
+function tokens(n: number): string {
+  if (n >= 1_000_000) return `${+(n / 1_000_000).toFixed(1)}M`;
+  return n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
+}
+
+/** Model, context use and effort on one line; empty when nothing is known yet. */
+function modelLine(info: {
+  model?: string | null;
+  context_tokens?: number | null;
+  context_window?: number | null;
+  effort?: string | null;
+}): { text: string; fill: number | null } {
+  const parts: string[] = [];
+  let fill: number | null = null;
+  if (info.model) parts.push(shortModel(info.model));
+  if (info.context_tokens) {
+    if (info.context_window) {
+      fill = Math.min(1, info.context_tokens / info.context_window);
+      parts.push(`${tokens(info.context_tokens)} / ${tokens(info.context_window)} (${Math.round(fill * 100)}%)`);
+    } else {
+      parts.push(`${tokens(info.context_tokens)} context`);
+    }
+  }
+  if (info.effort) parts.push(info.effort);
+  return { text: parts.join(" · "), fill };
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  node.className = className;
+  return node;
+}
+
+/** Writes only on change, so an unchanged row is never touched. */
+function setText(node: HTMLElement, text: string) {
+  if (node.textContent !== text) node.textContent = text;
+}
+
+/** Puts `nodes` in `parent` in order, moving only what is out of place. */
+function arrange(parent: HTMLElement, nodes: HTMLElement[]) {
+  nodes.forEach((node, i) => {
+    if (parent.children[i] !== node) parent.insertBefore(node, parent.children[i] ?? null);
+  });
+  while (parent.children.length > nodes.length) parent.lastElementChild!.remove();
+}
+
+const DISMISSED_KEY = "paddock.dismissed";
+/** Finished subagents the user removed from the list, as `conversation:agent`. */
+const dismissed = new Set<string>(JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? "[]") as string[]);
+
+/** Hides finished subagents of one conversation; they come back only if they run again. */
+function dismiss(conversation: string, agents: AgentInfo[]) {
+  for (const agent of agents) {
+    if (agent.status !== "running") dismissed.add(`${conversation}:${agent.id}`);
+  }
+  localStorage.setItem(DISMISSED_KEY, JSON.stringify([...dismissed]));
+  render();
+}
+
+interface AgentRow {
+  item: HTMLElement;
+  dismiss: HTMLButtonElement;
+  marker: HTMLElement;
+  title: HTMLElement;
+  sub: HTMLElement;
+  count: HTMLElement;
+}
+
+/** The sidebar entry for one session. Rows are kept and updated in place:
+ *  the list refreshes every second while agents work, and rebuilding it would
+ *  swallow clicks and reset the close confirmation. */
+interface Row {
+  info: SessionInfo;
+  item: HTMLElement;
+  head: HTMLElement;
+  marker: HTMLElement;
+  title: HTMLElement;
+  sub: HTMLElement;
+  meta: HTMLElement;
+  close: HTMLButtonElement;
+  agents: HTMLElement;
+  agentRows: Map<string, AgentRow>;
+  folded: HTMLElement;
+  clear: HTMLElement;
+}
+
+const rows = new Map<string, Row>();
+
+function createRow(info: SessionInfo): Row {
+  const item = el("li", "session");
+  const head = el("div", "head");
+  const marker = el("span", "dot");
+  const text = el("div", "text");
+  const title = el("div", "title");
+  const sub = el("div", "sub");
+  const close = el("button", "close");
+  const agents = el("ul", "agents");
+  const folded = el("li", "folded");
+  const clear = el("li", "clear");
+  const meta = el("div", "meta");
+  text.append(title, sub, meta);
+  head.append(marker, text, close);
+  item.append(head, agents);
+
+  close.type = "button";
+  close.textContent = "×";
+  close.title = "Close session";
+  const row: Row = { info, item, head, marker, title, sub, meta, close, agents, agentRows: new Map(), folded, clear };
+  clear.addEventListener("click", () => {
+    const claude = row.info.claude;
+    if (claude) dismiss(claude.session_id, claude.agents);
+  });
+
+  head.addEventListener("click", () => activate(row.info.id));
+  head.addEventListener("mouseleave", () => {
+    close.classList.remove("confirm");
+    close.textContent = "×";
+  });
+  close.addEventListener("click", (event) => {
+    event.stopPropagation();
+    // A session with something running in it takes a second click.
+    const s = row.info;
+    const extra = sessions.filter((x) => x.pane_of === s.id);
+    const busy = [s, ...extra].some((x) => x.running && (x.command !== null || x.claude !== null));
+    if (busy && !close.classList.contains("confirm")) {
+      close.classList.add("confirm");
+      close.textContent = "close?";
+      return;
+    }
+    // Its extra terminals first, or one of them would take its place.
+    void (async () => {
+      for (const x of [...extra, s]) await invoke("close_session", { session: x.id });
+    })();
+  });
+  return row;
+}
+
+function updateAgents(row: Row, conversation: string, all: AgentInfo[]) {
+  // An agent that starts running again is shown again.
+  const agents = all.filter((a) => a.status === "running" || !dismissed.has(`${conversation}:${a.id}`));
+  // Everything still running, plus the most recently finished few.
+  const finished = agents.filter((a) => a.status !== "running");
+  const hidden = new Set(finished.slice(0, Math.max(0, finished.length - FINISHED_SHOWN)).map((a) => a.id));
+  const shown = agents.filter((a) => !hidden.has(a.id));
+
+  for (const id of [...row.agentRows.keys()]) {
+    if (!shown.some((a) => a.id === id)) row.agentRows.delete(id);
+  }
+  const nodes: HTMLElement[] = [];
+  if (hidden.size > 0) {
+    setText(row.folded, `${hidden.size} earlier finished`);
+    nodes.push(row.folded);
+  }
+  for (const agent of shown) {
+    let entry = row.agentRows.get(agent.id);
+    if (!entry) {
+      const item = el("li", "agent");
+      const marker = el("span", "dot");
+      const text = el("div", "text");
+      const title = el("div", "title");
+      const sub = el("div", "sub");
+      const count = el("span", "count");
+      const remove = el("button", "dismiss");
+      remove.type = "button";
+      remove.textContent = "×";
+      remove.title = "Remove from list";
+      text.append(title, sub);
+      item.append(marker, text, count, remove);
+      entry = { item, marker, title, sub, count, dismiss: remove };
+      row.agentRows.set(agent.id, entry);
+      item.addEventListener("click", () => openFeed(row.info.id, agent.id));
+      remove.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const claude = row.info.claude;
+        const current = claude?.agents.find((a) => a.id === agent.id);
+        if (claude && current) dismiss(claude.session_id, [current]);
+      });
+    }
+    entry.item.classList.toggle("selected", isFollowed(row.info.id, agent.id));
+    entry.item.classList.toggle("running", agent.status === "running");
+    entry.item.dataset.attention =
+      row.info.claude?.waiting && row.info.claude.waiting_agent === agent.id
+        ? "asking"
+        : unreadAgents.has(`${conversation}:${agent.id}`)
+          ? "unread"
+          : "";
+    const type = agent.agent_type ?? "agent";
+    entry.item.style.paddingLeft = `${22 + (Math.max(1, agent.depth) - 1) * 12}px`;
+    entry.marker.dataset.state = agent.status === "running" ? "busy" : agent.status;
+    setText(entry.title, agent.description ?? type);
+    setText(entry.sub, agent.activity ? `${type} · ${agent.activity}` : type);
+    entry.item.title = [agent.activity, modelLine(agent).text].filter(Boolean).join("\n");
+    setText(entry.count, agent.tools > 0 ? String(agent.tools) : "");
+    entry.count.title = `${agent.tools} tool calls`;
+    nodes.push(entry.item);
+  }
+  if (finished.length > 0) {
+    setText(row.clear, `Clear ${finished.length} finished`);
+    nodes.push(row.clear);
+  }
+  arrange(row.agents, nodes);
+}
+
+function render() {
+  const top = tops();
+  for (const [id, row] of [...rows]) {
+    if (!top.some((s) => s.id === id)) {
+      row.item.remove();
+      rows.delete(id);
+    }
+  }
+  const nodes = top.map((s) => {
+    let row = rows.get(s.id);
+    if (!row) {
+      row = createRow(s);
+      rows.set(s.id, row);
+    }
+    row.info = s;
+    const described = describe(s);
+    const { title, state } = described;
+    const extra = sessions.filter((x) => x.pane_of === s.id).length;
+    const sub = extra > 0 ? `${described.sub} · ${extra + 1} terminals` : described.sub;
+    row.item.classList.toggle("active", s.id === activeId);
+    // A question outranks a finished turn; either may come from an extra terminal.
+    const members = [s, ...sessions.filter((x) => x.pane_of === s.id)];
+    row.item.dataset.attention = members.some((m) => attention(m)?.kind === "approval")
+      ? "asking"
+      : members.some((m) => unread.has(m.id))
+        ? "unread"
+        : "";
+    row.item.style.marginLeft = `${(depths.get(s.id) ?? 0) * 14}px`;
+    row.marker.dataset.state = state;
+    setText(row.title, title);
+    setText(row.sub, sub);
+    row.sub.title = `${s.cwd}\n${sub}`;
+    const usage = modelLine(s.running && s.claude ? s.claude : {});
+    setText(row.meta, usage.text);
+    row.meta.hidden = usage.text === "";
+    // Amber from 70% full, red from 90%: time to think about compacting.
+    row.meta.dataset.level = usage.fill === null || usage.fill < 0.7 ? "ok" : usage.fill < 0.9 ? "high" : "full";
+    updateAgents(row, s.claude?.session_id ?? "", s.claude?.agents ?? []);
+    return row.item;
+  });
+  arrange(list, nodes);
+  empty.hidden = !connected || top.length > 0;
+  renderFeedHeader();
+  renderStatus();
+}
+
+function renderStatus() {
+  const shown = activeId ? focusedPane(activeId) : null;
+  const pane = shown ? panes.get(shown) : undefined;
+  const info = sessions.find((s) => s.id === shown);
+  let state = "connecting";
+  let text = lastError;
+  if (outdated) {
+    state = "outdated";
+    text = outdated;
+  } else if (connected && pane?.state === "attached") {
+    state = "attached";
+    text = info ? `${info.id} · pid ${info.pid ?? "?"}` : "";
+  } else if (connected && !pane) {
+    state = "idle";
+  }
+  dot.dataset.state = state;
+  stateLabel.textContent = state;
+  detail.textContent = text;
+}
+
+// --- Sessions waiting on the user ---------------------------------------------
+
+type Attention = { kind: "approval" | "turn"; text: string };
+
+/** Why a session is waiting on the user, if it is: Claude Code is blocked on a
+ *  prompt, or it has finished its turn. */
+function attention(s: SessionInfo): Attention | null {
+  if (!s.running || !s.claude) return null;
+  if (s.claude.waiting) return { kind: "approval", text: s.claude.waiting };
+  if (s.claude.status === "idle") return { kind: "turn", text: "Finished, waiting for you" };
+  return null;
+}
+
+const waitingChip = document.getElementById("waiting") as HTMLButtonElement;
+/** What each session looked like on the previous update, to spot changes. */
+const seen = new Map<string, { kind: Attention["kind"] | null; status: string | null }>();
+
+function sessionName(s: SessionInfo): string {
+  return s.name ?? s.claude?.name ?? tilde(s.cwd).split("/").filter(Boolean).pop() ?? s.id;
+}
+
+async function notify(title: string, body: string) {
+  try {
+    if (!(await isPermissionGranted()) && (await requestPermission()) !== "granted") return;
+    sendNotification({ title, body });
+  } catch {
+    // Notifications are a convenience; the sidebar shows the same thing.
+  }
+}
+
+/** Sessions that finished a turn the user has not looked at yet. */
+const unread = new Set<string>();
+/** Subagents that finished and whose feed has not been opened, as `conversation:agent`. */
+const unreadAgents = new Set<string>();
+const agentSeen = new Map<string, AgentInfo["status"]>();
+
+/** Notifies about sessions that just started waiting, and updates the counters. */
+function trackAttention(next: SessionInfo[]) {
+  for (const s of next) {
+    const need = attention(s);
+    const before = seen.get(s.id);
+    seen.set(s.id, { kind: need?.kind ?? null, status: s.claude?.status ?? null });
+    const watching = document.hasFocus() && (s.pane_of ?? s.id) === activeId;
+    if (need?.kind !== "turn") unread.delete(s.id);
+    else if (before?.status === "busy" && !watching) unread.add(s.id);
+    for (const agent of s.claude?.agents ?? []) {
+      const key = `${s.claude!.session_id}:${agent.id}`;
+      const was = agentSeen.get(key);
+      agentSeen.set(key, agent.status);
+      if (agent.status === "running") unreadAgents.delete(key);
+      else if (was === "running" && !isFollowed(s.id, agent.id)) unreadAgents.add(key);
+    }
+    // Nothing on first sight: at startup every idle session would fire at once.
+    if (!need || !before || before.kind === need.kind) continue;
+    // A turn only "finishes" if it was seen running.
+    if (need.kind === "turn" && before.status !== "busy") continue;
+    if (document.hasFocus() && (s.pane_of ?? s.id) === activeId) continue;
+    void notify(sessionName(s), need.text);
+  }
+  for (const id of [...seen.keys()]) {
+    if (!next.some((s) => s.id === id)) seen.delete(id);
+  }
+  const count = next.filter((s) => attention(s)).length;
+  waitingChip.hidden = count === 0;
+  setText(waitingChip, `${count} waiting`);
+  // Only prompts badge the dock icon; an idle session is not urgent.
+  const blocked = next.filter((s) => attention(s)?.kind === "approval").length;
+  getCurrentWindow().setBadgeCount(blocked > 0 ? blocked : undefined).catch(() => {});
+}
+
+/** Activates the next waiting session after the current one, prompts first. */
+function jumpToWaiting() {
+  const start = sessions.findIndex((s) => s.id === activeId);
+  const order = [...sessions.slice(start + 1), ...sessions.slice(0, start + 1)];
+  const target =
+    order.find((s) => attention(s)?.kind === "approval") ?? order.find((s) => attention(s));
+  if (target) activate(target.id);
+}
+
+waitingChip.addEventListener("click", jumpToWaiting);
+
+// --- Subagent feed -----------------------------------------------------------
+
+const feedPane = document.getElementById("feed")!;
+const feedBody = document.getElementById("feed-body")!;
+const feedDot = document.getElementById("feed-dot")!;
+const feedTitle = document.getElementById("feed-title")!;
+const feedSub = document.getElementById("feed-sub")!;
+
+/** The subagent whose transcript is open, with its details as last seen. */
+let followed: { session: string; agent: string; info: AgentInfo | null } | null = null;
+/** Bumped on every open and close so a stale stream is ignored. */
+let feedGen = 0;
+/** Tool entries waiting for their result, by tool-use id. */
+const pendingTools = new Map<string, HTMLDetailsElement>();
+
+function isFollowed(session: string, agent: string): boolean {
+  return followed?.session === session && followed.agent === agent;
+}
+
+function openFeed(session: string, agent: string) {
+  const gen = ++feedGen;
+  followed = { session, agent, info: followed && isFollowed(session, agent) ? followed.info : null };
+  const conversation = sessions.find((s) => s.id === session)?.claude?.session_id;
+  unreadAgents.delete(`${conversation}:${agent}`);
+  feedPane.hidden = false;
+  feedBody.replaceChildren();
+  pendingTools.clear();
+  render();
+
+  const onEvent = new Channel<UiEvent>();
+  onEvent.onmessage = (event) => {
+    if (gen !== feedGen) return;
+    if (event.type === "feed") {
+      appendFeed(event.entries, event.reset);
+    } else if (event.type === "error") {
+      feedBody.replaceChildren(note(event.message));
+    }
+  };
+  invoke("follow", { session, agent, onEvent }).catch((err) => {
+    if (gen === feedGen) feedBody.replaceChildren(note(String(err)));
+  });
+}
+
+function closeFeed() {
+  if (!followed) return;
+  feedGen++;
+  followed = null;
+  feedPane.hidden = true;
+  void invoke("unfollow");
+  render();
+  focusActive();
+}
+
+function note(text: string): HTMLElement {
+  const node = el("div", "entry note");
+  node.textContent = text;
+  return node;
+}
+
+function clock(time: string | null): string {
+  if (!time) return "";
+  const date = new Date(time);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString([], { hour12: false });
+}
+
+function appendFeed(entries: FeedEntry[], reset: boolean) {
+  // Keep following the bottom only if the reader has not scrolled away from it.
+  const pinned = feedBody.scrollHeight - feedBody.scrollTop - feedBody.clientHeight < 40;
+  if (reset) {
+    feedBody.replaceChildren();
+    pendingTools.clear();
+  }
+  for (const entry of entries) {
+    if (entry.kind === "result") {
+      const tool = pendingTools.get(entry.id);
+      if (!tool) continue;
+      pendingTools.delete(entry.id);
+      tool.classList.remove("pending");
+      tool.classList.toggle("failed", entry.error);
+      const output = el("pre", "output");
+      output.textContent = entry.text || "(no output)";
+      tool.append(output);
+    } else if (entry.kind === "tool") {
+      const tool = el("details", "entry tool pending");
+      const summary = el("summary", "");
+      const label = el("span", "label");
+      label.textContent = entry.summary;
+      const time = el("span", "time");
+      time.textContent = clock(entry.time);
+      summary.append(label, time);
+      const input = el("pre", "input");
+      input.textContent = entry.input;
+      tool.append(summary, input);
+      pendingTools.set(entry.id, tool);
+      feedBody.append(tool);
+    } else {
+      const node = el("div", `entry ${entry.kind}`);
+      if (entry.kind === "prompt") {
+        const label = el("div", "label");
+        label.textContent = "Task";
+        node.append(label);
+      }
+      const body = el("div", "body");
+      body.textContent = entry.text;
+      node.append(body);
+      feedBody.append(node);
+    }
+  }
+  if (reset && entries.length === 0) feedBody.append(note("Nothing in the transcript yet."));
+  if (pinned || reset) feedBody.scrollTop = feedBody.scrollHeight;
+}
+
+function renderFeedHeader() {
+  if (!followed) return;
+  const session = sessions.find((s) => s.id === followed!.session);
+  const live = session?.claude?.agents.find((a) => a.id === followed!.agent);
+  // Once Claude Code exits the agent leaves the list; keep showing what it was.
+  if (live) followed.info = live;
+  const info = followed.info;
+  const type = info?.agent_type ?? "agent";
+  const status = live ? live.status : "ended";
+  feedDot.dataset.state = status === "running" ? "busy" : status;
+  setText(feedTitle, info?.description ?? type);
+  // No coordinator to relay through once Claude Code has left the session.
+  feedInput.disabled = !live;
+  (document.getElementById("feed-send") as HTMLButtonElement).disabled = !live;
+  const usage = info ? modelLine(info).text : "";
+  setText(
+    feedSub,
+    [type, status, info ? `${info.tools} tool calls` : "", usage].filter(Boolean).join(" · "),
+  );
+}
+
+document.getElementById("feed-close")!.addEventListener("click", closeFeed);
+
+const feedForm = document.getElementById("feed-form") as HTMLFormElement;
+const feedInput = document.getElementById("feed-input") as HTMLTextAreaElement;
+
+/** Subagents live inside the coordinator, so a message for one is typed into
+ *  the coordinator's terminal as a request to pass it on. */
+function sendToAgent() {
+  const text = feedInput.value.trim();
+  if (!text || !followed) return;
+  const label = followed.info?.description ? ` "${followed.info.description}"` : "";
+  const prompt =
+    `Message from me for your subagent${label} (agent id ${followed.agent}). ` +
+    `Pass it on to that agent with SendMessage, word for word, then carry on:\n\n${text}`;
+  invoke("send_input", { session: followed.session, text: prompt })
+    .then(() => {
+      feedInput.value = "";
+      feedBody.append(note(`Sent through the coordinator: ${text}`));
+      feedBody.scrollTop = feedBody.scrollHeight;
+    })
+    .catch((err) => feedBody.append(note(String(err))));
+}
+
+feedForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  sendToAgent();
+});
+feedInput.addEventListener("keydown", (event) => {
+  // Enter sends, Shift+Enter makes a new line.
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    sendToAgent();
+  }
+});
+
+document.getElementById("new")!.addEventListener("click", newSession);
+document.getElementById("new-empty")!.addEventListener("click", newSession);
+
+// ⌘T opens a session, ⌘1…⌘9 switch. Captured before the terminal sees the key.
+window.addEventListener(
+  "keydown",
+  (event) => {
+    // Esc closes the feed only when focus is in it; the terminal needs its own Esc.
+    if (event.key === "Escape" && followed && feedPane.contains(document.activeElement)) {
+      event.preventDefault();
+      closeFeed();
+      return;
+    }
+    if (!event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key === "=" || event.key === "+" || event.key === "-" || event.key === "0") {
+      // The standard zoom keys: ⌘+ larger, ⌘− smaller, ⌘0 back to normal.
+      event.preventDefault();
+      event.stopPropagation();
+      zoom(event.key === "0" ? 0 : event.key === "-" ? -1 : 1);
+    } else if (event.key === "j") {
+      event.preventDefault();
+      event.stopPropagation();
+      jumpToWaiting();
+    } else if (event.key === "t") {
+      event.preventDefault();
+      event.stopPropagation();
+      newSession();
+    } else if (event.key.toLowerCase() === "d") {
+      event.preventDefault();
+      event.stopPropagation();
+      split(event.shiftKey ? "col" : "row");
+    } else if (event.key >= "1" && event.key <= "9") {
+      const target = tops()[Number(event.key) - 1];
+      if (target) {
+        event.preventDefault();
+        event.stopPropagation();
+        activate(target.id);
+      }
+    }
+  },
+  true,
+);
+
+homeDir()
+  .then((dir) => {
+    home = dir.replace(/\/$/, "");
+    render();
+  })
+  .catch(() => {});
+applyZoom();
+void watch();

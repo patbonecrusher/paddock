@@ -1,0 +1,18 @@
+{
+  "identifier": "com.patlaplante.Paddock",
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "category": "DeveloperTool",
+    "copyright": "Copyright © 2026 Patrick Laplante",
+    "shortDescription": "Terminal sessions for agentic work, with every subagent in view",
+    "externalBin": ["binaries/paddock-daemon", "binaries/paddock"],
+    "resources": {
+      "../../hooks/paddock-hook": "hooks/paddock-hook",
+      "../../skills/paddock-workers/SKILL.md": "skills/paddock-workers/SKILL.md"
+    },
+    "macOS": {
+      "minimumSystemVersion": "13.0"
+    }
+  }
+}
