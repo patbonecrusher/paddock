@@ -311,7 +311,7 @@ fn open_settings(app: &AppHandle) {
     }
     let built = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
         .title("Settings")
-        .inner_size(480.0, 500.0)
+        .inner_size(480.0, 570.0)
         .resizable(false)
         .minimizable(false)
         .maximizable(false)

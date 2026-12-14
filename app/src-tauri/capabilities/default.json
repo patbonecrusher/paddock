@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Main window and Settings window",
   "windows": ["main", "settings"],
-  "permissions": ["core:default", "core:window:allow-set-badge-count", "notification:default"]
+  "permissions": ["core:default", "core:window:allow-set-badge-count", "core:window:allow-set-theme", "notification:default"]
 }

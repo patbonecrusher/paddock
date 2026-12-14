@@ -11,6 +11,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import "./style.css";
+import { applyTheme, onSystemAppearance } from "./themes";
 import { DEFAULTS, FONT_FAMILY_DEFAULT, loadSettings, onSettings, saveSettings, type Settings } from "./settings";
 
 interface AgentInfo {
@@ -112,11 +113,14 @@ let lastError = "";
 let outdated = "";
 let home = "";
 
+const THEME_KEY = "paddock.theme";
 /** Where the text size was kept before there was a Settings window. */
 const FONT_KEY = "paddock.font-size";
 /** What the Settings window edits. Until the saved ones arrive: the defaults. */
 let settings: Settings = {
   ...DEFAULTS,
+  // Remembered here too, so the window opens in its colours straight away.
+  theme: localStorage.getItem(THEME_KEY) ?? DEFAULTS.theme,
   fontSize: Math.max(8, Math.min(32, Number(localStorage.getItem(FONT_KEY)) || DEFAULTS.fontSize)),
 };
 
@@ -127,9 +131,14 @@ function zoom(step: number) {
   void saveSettings(settings);
 }
 
+let theme = applyTheme(settings.theme);
+
 function applySettings(next: Settings) {
   settings = next;
+  localStorage.setItem(THEME_KEY, settings.theme);
+  theme = applyTheme(settings.theme);
   for (const pane of panes.values()) {
+    pane.term.options.theme = theme.term;
     pane.term.options.fontFamily = settings.fontFamily || FONT_FAMILY_DEFAULT;
     pane.term.options.fontSize = settings.fontSize;
     pane.term.options.cursorBlink = settings.cursorBlink;
@@ -140,6 +149,7 @@ function applySettings(next: Settings) {
 }
 
 onSettings(applySettings);
+onSystemAppearance(() => applySettings(settings));
 void loadSettings().then((saved) => {
   // First run with a Settings window: carry over the size chosen by zooming.
   if (saved) applySettings(saved);
@@ -159,7 +169,7 @@ function createPane(id: string): Pane {
     cursorBlink: settings.cursorBlink,
     scrollback: settings.scrollback,
     macOptionIsMeta: true,
-    theme: { background: "#16181d", foreground: "#c9ced8" },
+    theme: theme.term,
   });
   const fit = new FitAddon();
   term.loadAddon(fit);

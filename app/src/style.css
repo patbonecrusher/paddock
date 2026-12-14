@@ -4,6 +4,9 @@
   --hover: #262a33;
   --active: #2d323d;
   --border: #2a2e37;
+  --edge: var(--edge);
+  --strong: #fff;
+  --bad: var(--bad);
   --text: #c9ced8;
   --muted: #7d8492;
   --ok: #4fb477;
@@ -30,7 +33,7 @@ button {
   font: inherit;
   color: var(--text);
   background: transparent;
-  border: 1px solid #3a3f4b;
+  border: 1px solid var(--edge);
   border-radius: 4px;
   padding: 3px 8px;
   cursor: pointer;
@@ -115,7 +118,7 @@ button:hover {
 .agent[data-attention="asking"] .title,
 .session[data-attention="unread"] > .head .title,
 .agent[data-attention="unread"] .title {
-  color: #fff;
+  color: var(--strong);
   font-weight: 600;
 }
 
@@ -193,7 +196,7 @@ button:hover {
 }
 
 .session .meta[data-level="full"] {
-  color: #d9605a;
+  color: var(--bad);
 }
 
 /* How full the context is: a thin line along the bottom of the card. */
@@ -223,7 +226,7 @@ button:hover {
 }
 
 .session .gauge[data-level="full"] .gauge-fill {
-  background: #d9605a;
+  background: var(--bad);
 }
 
 .session .close {
@@ -463,12 +466,12 @@ main {
 }
 
 .tools button:hover {
-  background: #2a2e38;
+  background: var(--hover);
   color: var(--text);
 }
 
 .tools button.confirm {
-  color: #e5737a;
+  color: var(--bad);
 }
 
 /* A session's only terminal is closed from the sidebar. */
@@ -605,7 +608,7 @@ main {
 }
 
 .entry.tool.failed {
-  border-left-color: #d9605a;
+  border-left-color: var(--bad);
 }
 
 .entry.tool summary {
@@ -671,7 +674,7 @@ main {
   min-width: 0;
   resize: none;
   padding: 6px 8px;
-  border: 1px solid #3a3f4b;
+  border: 1px solid var(--edge);
   border-radius: 5px;
   background: var(--bg);
   color: var(--text);

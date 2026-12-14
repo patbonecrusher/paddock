@@ -1,17 +1,21 @@
+/* The theme sets these on the page; the values here are Paddock Dark. */
 :root {
   color-scheme: dark;
-  --bg: #1e2128;
-  --field: #16181d;
-  --border: #353a46;
+  --bg: #16181d;
+  --bar: #1e2128;
+  --active: #2d323d;
+  --hover: #262a33;
+  --border: #2a2e37;
+  --edge: #3a3f4b;
   --text: #c9ced8;
   --muted: #7d8492;
-  --accent: #5aa2f0;
+  --you: #5aa2f0;
 }
 
 html,
 body.settings {
   margin: 0;
-  background: var(--bg);
+  background: var(--bar);
   color: var(--text);
   font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   -webkit-user-select: none;
@@ -50,12 +54,13 @@ form > label:not(.check),
 }
 
 input[type="text"],
-input[type="number"] {
+input[type="number"],
+select {
   box-sizing: border-box;
   padding: 4px 7px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
   border-radius: 5px;
-  background: var(--field);
+  background: var(--bg);
   color: var(--text);
   font: inherit;
   -webkit-user-select: text;
@@ -70,14 +75,19 @@ input[type="number"] {
   width: 90px;
 }
 
-input:focus {
-  outline: 2px solid var(--accent);
+select {
+  min-width: 180px;
+}
+
+input:focus,
+select:focus {
+  outline: 2px solid var(--you);
   outline-offset: -1px;
 }
 
 input[type="checkbox"] {
   margin: 0 6px 0 0;
-  accent-color: var(--accent);
+  accent-color: var(--you);
   vertical-align: -1px;
 }
 
@@ -100,13 +110,13 @@ footer {
 
 button {
   padding: 4px 12px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
   border-radius: 6px;
-  background: #2d323d;
+  background: var(--active);
   color: var(--text);
   font: inherit;
 }
 
 button:active {
-  background: #3a404d;
+  background: var(--hover);
 }

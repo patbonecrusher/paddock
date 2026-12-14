@@ -2,8 +2,11 @@
 //! process keeps them in a file and tells every window when they change.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { THEME_DEFAULT, THEME_IDS } from "./themes";
 
 export interface Settings {
+  /** A theme's id, or "system" to follow the system's light or dark appearance. */
+  theme: string;
   /** Empty for the built-in font list. */
   fontFamily: string;
   /** Terminal text size in pixels. */
@@ -25,6 +28,7 @@ export const FONT_FAMILY_DEFAULT =
   '"SF Mono", Menlo, "MesloLGS NF", "MesloLGL Nerd Font Mono", "Hack Nerd Font Mono", "Symbols Nerd Font Mono", monospace';
 
 export const DEFAULTS: Settings = {
+  theme: THEME_DEFAULT,
   fontFamily: "",
   fontSize: FONT_SIZE_DEFAULT,
   cursorBlink: true,
@@ -44,6 +48,7 @@ export function normalize(raw: unknown): Settings {
   const r = (raw && typeof raw === "object" ? raw : {}) as Partial<Settings>;
   const flag = (value: unknown, fallback: boolean) => (typeof value === "boolean" ? value : fallback);
   return {
+    theme: typeof r.theme === "string" && THEME_IDS.includes(r.theme) ? r.theme : DEFAULTS.theme,
     fontFamily: typeof r.fontFamily === "string" ? r.fontFamily.trim() : DEFAULTS.fontFamily,
     fontSize: clamp(r.fontSize, 8, 32, DEFAULTS.fontSize),
     cursorBlink: flag(r.cursorBlink, DEFAULTS.cursorBlink),

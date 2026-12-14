@@ -2,17 +2,24 @@
 import "./settings.css";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { DEFAULTS, loadSettings, normalize, onSettings, saveSettings, type Settings } from "./settings";
+import { SYSTEM, THEMES, applyTheme, onSystemAppearance } from "./themes";
 
-const texts = ["fontFamily"] as const;
+const texts = ["theme", "fontFamily"] as const;
 const numbers = ["fontSize", "scrollback"] as const;
 const checks = ["cursorBlink", "notifyAsking", "notifyFinished", "contextLine"] as const;
 const input = (id: string) => document.getElementById(id) as HTMLInputElement;
 
 let current: Settings = { ...DEFAULTS };
 
+const themes = document.getElementById("theme") as unknown as HTMLSelectElement;
+for (const [id, name] of [[SYSTEM, "Match System"], ...THEMES.map((t) => [t.id, t.name])]) {
+  themes.add(new Option(name, id));
+}
+
 /** Shows `settings` in the form, leaving alone the field being typed in. */
 function show(settings: Settings) {
   current = settings;
+  applyTheme(settings.theme);
   for (const id of [...texts, ...numbers]) {
     const field = input(id);
     if (document.activeElement !== field) field.value = String(settings[id]);
@@ -32,6 +39,7 @@ function read(): Settings {
 const form = document.getElementById("settings") as HTMLFormElement;
 form.addEventListener("input", () => {
   current = read();
+  applyTheme(current.theme);
   void saveSettings(current);
 });
 // Leaving a field shows what was actually kept, e.g. a size pulled into range.
@@ -45,5 +53,6 @@ window.addEventListener("keydown", (event) => {
   if (event.key === "Escape") void getCurrentWindow().close();
 });
 
+onSystemAppearance(() => applyTheme(current.theme));
 onSettings(show);
 void loadSettings().then((saved) => show(saved ?? { ...DEFAULTS }));
