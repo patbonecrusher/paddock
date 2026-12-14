@@ -1,0 +1,80 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Test the protocol and the daemon
+        run: cargo test -p paddock-proto -p paddock-daemon
+      # Unsigned: the released macOS app is signed and notarized by
+      # Tools/release.sh, which needs the Developer ID certificate.
+      - name: Build the app
+        run: ./build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Paddock-macos-arm64-unsigned
+          path: build/Paddock-*.zip
+
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libssl-dev build-essential file patchelf
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Test the protocol and the daemon
+        run: cargo test -p paddock-proto -p paddock-daemon
+      - name: Build the daemon and the paddock command
+        run: |
+          cargo build --release -p paddock-daemon
+          triple="$(rustc -vV | sed -n 's/^host: //p')"
+          mkdir -p app/src-tauri/binaries
+          for bin in paddock-daemon paddock; do
+            cp "target/release/$bin" "app/src-tauri/binaries/$bin-$triple"
+          done
+      - name: Build and bundle the app
+        run: |
+          (cd app && npm ci && npm run build)
+          TAURI_CONFIG="$(cat app/src-tauri/tauri.release.conf.json)" \
+            cargo build --release -p paddock-app --features tauri/custom-protocol
+          (cd app && npx tauri bundle --config src-tauri/tauri.release.conf.json --bundles deb,rpm)
+          mkdir -p build
+          cp target/release/bundle/deb/*.deb build/
+          cp target/release/bundle/rpm/*.rpm build/
+          ls -la build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Paddock-linux-x86_64
+          path: build/*
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" build/* --clobber

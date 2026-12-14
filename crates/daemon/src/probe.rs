@@ -1,10 +1,12 @@
 //! Read-only looks at other processes: working directory, name, and whether a
 //! process group is a Claude Code session.
 
-use std::ffi::{CStr, c_char, c_int, c_void};
 use std::path::PathBuf;
 
+/// The working directory of a process.
+#[cfg(target_os = "macos")]
 pub fn cwd_of(pid: i32) -> Option<String> {
+    use std::ffi::{CStr, c_char, c_int, c_void};
     let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as c_int;
     let n = unsafe {
@@ -24,13 +26,34 @@ pub fn cwd_of(pid: i32) -> Option<String> {
     (!path.is_empty()).then(|| path.to_string())
 }
 
+#[cfg(not(target_os = "macos"))]
+pub fn cwd_of(pid: i32) -> Option<String> {
+    let path = std::fs::read_link(format!("/proc/{pid}/cwd")).ok()?;
+    Some(path.to_str()?.to_string())
+}
+
+/// The short name of a process, as `ps` shows it.
+#[cfg(target_os = "macos")]
 pub fn name_of(pid: i32) -> Option<String> {
     let mut buf = [0u8; 256];
-    let n = unsafe { libc::proc_name(pid, buf.as_mut_ptr() as *mut c_void, buf.len() as u32) };
+    let n = unsafe {
+        libc::proc_name(
+            pid,
+            buf.as_mut_ptr() as *mut std::ffi::c_void,
+            buf.len() as u32,
+        )
+    };
     if n <= 0 {
         return None;
     }
     Some(String::from_utf8_lossy(&buf[..n as usize]).into_owned())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn name_of(pid: i32) -> Option<String> {
+    let name = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+    let name = name.trim_end();
+    (!name.is_empty()).then(|| name.to_string())
 }
 
 /// The branch checked out in the git repository (or worktree) containing `cwd`.

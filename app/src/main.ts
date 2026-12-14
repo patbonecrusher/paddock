@@ -374,8 +374,8 @@ function paneTools(host: string, id: string): HTMLElement {
     tools.append(b);
     return b;
   };
-  button("◫", "Split right (⌘D)", "", () => split("row", host, id));
-  button("⊟", "Split down (⇧⌘D)", "", () => split("col", host, id));
+  button("◫", isMac ? "Split right (⌘D)" : "Split right (Ctrl+Shift+D)", "", () => split("row", host, id));
+  button("⊟", isMac ? "Split down (⇧⌘D)" : "Split down (Ctrl+Shift+Alt+D)", "", () => split("col", host, id));
   const close = button("×", "Close this terminal", "x", () => {
     const s = sessions.find((x) => x.id === id);
     const busy = s?.running && (s.command !== null || s.claude !== null);
@@ -1194,7 +1194,18 @@ feedInput.addEventListener("keydown", (event) => {
 document.getElementById("new")!.addEventListener("click", newSession);
 document.getElementById("new-empty")!.addEventListener("click", newSession);
 
-// ⌘T opens a session, ⌘1…⌘9 switch. Captured before the terminal sees the key.
+const isMac = navigator.platform.startsWith("Mac");
+
+/** Shortcuts use ⌘ on macOS. Elsewhere Ctrl belongs to the terminal, so they
+ *  take Ctrl+Shift, as terminal apps there do. */
+function shortcut(event: KeyboardEvent): boolean {
+  return isMac
+    ? event.metaKey && !event.ctrlKey && !event.altKey
+    : event.ctrlKey && event.shiftKey && !event.metaKey;
+}
+
+// Captured before the terminal sees the key. Matched by physical key, since
+// Shift changes the character a key produces.
 window.addEventListener(
   "keydown",
   (event) => {
@@ -1204,35 +1215,34 @@ window.addEventListener(
       closeFeed();
       return;
     }
-    if (!event.metaKey || event.ctrlKey || event.altKey) return;
-    if (event.key === "=" || event.key === "+" || event.key === "-" || event.key === "0") {
-      // The standard zoom keys: ⌘+ larger, ⌘− smaller, ⌘0 back to normal.
+    if (!shortcut(event)) return;
+    const code = event.code;
+    let handled = true;
+    if (code === "Equal" || code === "NumpadAdd") zoom(1);
+    else if (code === "Minus" || code === "NumpadSubtract") zoom(-1);
+    else if (code === "Digit0") zoom(0);
+    else if (code === "KeyJ") jumpToWaiting();
+    else if (code === "KeyT") newSession();
+    // Split right, or down with Shift on macOS and Alt elsewhere.
+    else if (code === "KeyD") split((isMac ? event.shiftKey : event.altKey) ? "col" : "row");
+    else if (/^Digit[1-9]$/.test(code)) {
+      const target = tops()[Number(code.slice(5)) - 1];
+      if (target) activate(target.id);
+    } else handled = false;
+    if (handled) {
       event.preventDefault();
       event.stopPropagation();
-      zoom(event.key === "0" ? 0 : event.key === "-" ? -1 : 1);
-    } else if (event.key === "j") {
-      event.preventDefault();
-      event.stopPropagation();
-      jumpToWaiting();
-    } else if (event.key === "t") {
-      event.preventDefault();
-      event.stopPropagation();
-      newSession();
-    } else if (event.key.toLowerCase() === "d") {
-      event.preventDefault();
-      event.stopPropagation();
-      split(event.shiftKey ? "col" : "row");
-    } else if (event.key >= "1" && event.key <= "9") {
-      const target = tops()[Number(event.key) - 1];
-      if (target) {
-        event.preventDefault();
-        event.stopPropagation();
-        activate(target.id);
-      }
     }
   },
   true,
 );
+
+if (!isMac) {
+  // Tooltips name the macOS keys; say the right ones here.
+  for (const node of document.querySelectorAll<HTMLElement>("[title]")) {
+    node.title = node.title.replace("⌘", "Ctrl+Shift+");
+  }
+}
 
 homeDir()
   .then((dir) => {
