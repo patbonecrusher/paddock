@@ -74,6 +74,36 @@ pub fn git_branch(cwd: &str) -> Option<String> {
     None
 }
 
+/// The repository `cwd` belongs to: its top folder. A linked worktree belongs
+/// to the repository it was made from, wherever its own folder is.
+pub fn git_project(cwd: &str) -> Option<String> {
+    let mut dir = Some(std::path::Path::new(cwd));
+    while let Some(d) = dir {
+        let dot_git = d.join(".git");
+        // Resolved, so that a repository and its worktrees name the same folder.
+        let resolved = |path: &std::path::Path| {
+            let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            path.to_string_lossy().into_owned()
+        };
+        if dot_git.is_dir() {
+            return Some(resolved(d));
+        }
+        if let Ok(pointer) = std::fs::read_to_string(&dot_git) {
+            let git_dir = d.join(pointer.trim().strip_prefix("gitdir: ")?);
+            // A worktree's git folder names the shared one, usually as `../..`.
+            let main = std::fs::read_to_string(git_dir.join("commondir"))
+                .ok()
+                .and_then(|common| std::fs::canonicalize(git_dir.join(common.trim())).ok())
+                .filter(|common| common.file_name().is_some_and(|name| name == ".git"))
+                .and_then(|common| common.parent().map(|p| p.to_path_buf()));
+            // Anything else with a `.git` file, such as a submodule, stands alone.
+            return Some(resolved(&main.unwrap_or_else(|| d.to_path_buf())));
+        }
+        dir = d.parent();
+    }
+    None
+}
+
 fn head_branch(git_dir: &std::path::Path) -> Option<String> {
     let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
     head.trim()

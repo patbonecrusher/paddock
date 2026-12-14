@@ -51,6 +51,8 @@ interface SessionInfo {
   /** Set for an extra terminal shown inside another session's view. */
   pane_of?: string | null;
   cwd: string;
+  /** Top folder of the git repository the session is in. */
+  project?: string | null;
   running: boolean;
   pid: number | null;
   command: string | null;
@@ -542,6 +544,10 @@ function activate(id: string) {
   const host = hostOf(id);
   activeId = host;
   localStorage.setItem(ACTIVE_KEY, host);
+  // Going to a session in a folded project unfolds it.
+  if (collapsed.delete(groupOf.get(host) ?? "")) {
+    localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed]));
+  }
   if (id !== host) focused.set(host, id);
   // Looking at a session is reading what it had for you.
   for (const s of sessions) if ((s.pane_of ?? s.id) === host) unread.delete(s.id);
@@ -573,19 +579,52 @@ function split(dir: "row" | "col", host = activeId, target = host ? focusedPane(
 /** How deep each session sits under the one that spawned it. */
 const depths = new Map<string, number>();
 
-/** Puts each worker right after its coordinator, and records the nesting. */
+/** A sidebar group: the sessions of one repository, workers included. */
+interface Group {
+  /** The repository's folder; empty for sessions outside any repository. */
+  key: string;
+  ids: string[];
+}
+let groups: Group[] = [];
+/** The group each session is listed under: that of its coordinator. */
+const groupOf = new Map<string, string>();
+
+const COLLAPSED_KEY = "paddock.collapsed-projects";
+const collapsed = new Set<string>(JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? "[]") as string[]);
+
+/** Puts each worker right after its coordinator and each coordinator with its
+ *  project, and records the nesting. */
 function nest(list: SessionInfo[]): SessionInfo[] {
-  const out: SessionInfo[] = [];
   depths.clear();
-  const place = (s: SessionInfo, depth: number) => {
+  groupOf.clear();
+  groups = [];
+  const place = (s: SessionInfo, depth: number, group: Group) => {
     if (depths.has(s.id)) return;
     depths.set(s.id, depth);
-    out.push(s);
-    for (const child of list) if (child.parent === s.id) place(child, depth + 1);
+    groupOf.set(s.id, group.key);
+    group.ids.push(s.id);
+    for (const child of list) if (child.parent === s.id) place(child, depth + 1, group);
   };
-  for (const s of list) if (!s.parent || !list.some((p) => p.id === s.parent)) place(s, 0);
-  for (const s of list) place(s, 0);
-  return out;
+  const root = (s: SessionInfo) => {
+    // An extra terminal goes wherever the session showing it goes.
+    const key = (list.find((x) => x.id === s.pane_of) ?? s).project ?? "";
+    let group = groups.find((g) => g.key === key);
+    if (!group) groups.push((group = { key, ids: [] }));
+    place(s, 0, group);
+  };
+  for (const s of list) if (!s.parent || !list.some((p) => p.id === s.parent)) root(s);
+  for (const s of list) root(s);
+  // Sessions outside any repository come last.
+  groups.sort((a, b) => Number(a.key === "") - Number(b.key === ""));
+  return groups.flatMap((g) => g.ids.map((id) => list.find((s) => s.id === id)!));
+}
+
+/** A project's name: its folder, or more of the path when two share a name. */
+function projectName(key: string): string {
+  if (key === "") return "Other";
+  const base = key.split("/").filter(Boolean).pop() ?? key;
+  const shared = groups.some((g) => g.key !== key && g.key.split("/").filter(Boolean).pop() === base);
+  return shared ? tilde(key) : base;
 }
 
 function onSessions(next: SessionInfo[]) {
@@ -906,6 +945,58 @@ function updateAgents(row: Row, conversation: string, all: AgentInfo[]) {
   arrange(row.agents, nodes);
 }
 
+/** One header per project, made once and reused. */
+const headers = new Map<string, { item: HTMLElement; name: HTMLElement; count: HTMLElement }>();
+
+function projectHeader(key: string) {
+  let header = headers.get(key);
+  if (!header) {
+    const item = el("li", "project");
+    const name = el("span", "name");
+    const count = el("span", "count");
+    item.append(el("span", "chevron"), name, count);
+    item.addEventListener("click", () => {
+      if (!collapsed.delete(key)) collapsed.add(key);
+      localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed]));
+      render();
+    });
+    header = { item, name, count };
+    headers.set(key, header);
+  }
+  return header;
+}
+
+/** The sidebar's rows in order: each project's header, then its sessions
+ *  unless it is collapsed. No headers while nothing is in a repository. */
+function grouped(top: SessionInfo[]): HTMLElement[] {
+  const shown = groups
+    .map((g) => ({ key: g.key, rows: top.filter((s) => groupOf.get(s.id) === g.key) }))
+    .filter((g) => g.rows.length > 0);
+  for (const key of [...headers.keys()]) {
+    if (!shown.some((g) => g.key === key)) headers.delete(key);
+  }
+  const items = (g: { rows: SessionInfo[] }) => g.rows.map((s) => rows.get(s.id)!.item);
+  if (shown.every((g) => g.key === "")) return shown.flatMap(items);
+  return shown.flatMap((g) => {
+    const header = projectHeader(g.key);
+    const folded = collapsed.has(g.key);
+    header.item.classList.toggle("collapsed", folded);
+    header.item.title = g.key === "" ? "Sessions outside any git repository" : tilde(g.key);
+    setText(header.name, projectName(g.key));
+    setText(header.count, String(g.rows.length));
+    // A folded project still says when something inside wants you.
+    const marks = g.rows.map((s) => rows.get(s.id)!.item.dataset.attention);
+    header.item.dataset.attention = !folded
+      ? ""
+      : marks.includes("asking")
+        ? "asking"
+        : marks.includes("unread")
+          ? "unread"
+          : "";
+    return folded ? [header.item] : [header.item, ...items(g)];
+  });
+}
+
 function render() {
   const top = tops();
   for (const [id, row] of [...rows]) {
@@ -914,7 +1005,7 @@ function render() {
       rows.delete(id);
     }
   }
-  const nodes = top.map((s) => {
+  for (const s of top) {
     let row = rows.get(s.id);
     if (!row) {
       row = createRow(s);
@@ -951,9 +1042,8 @@ function render() {
     if (row.gaugeFill.style.width !== width) row.gaugeFill.style.width = width;
     row.gauge.title = usage.fill === null ? "" : `Context ${Math.round(usage.fill * 100)}% used`;
     updateAgents(row, s.claude?.session_id ?? "", s.claude?.agents ?? []);
-    return row.item;
-  });
-  arrange(list, nodes);
+  }
+  arrange(list, grouped(top));
   empty.hidden = !connected || top.length > 0;
   renderFeedHeader();
   renderStatus();

@@ -167,6 +167,7 @@ impl Inner {
                     pane_of: r.pane_of.clone().filter(|p| self.store.get(p).is_some()),
                     name: r.name.clone(),
                     branch: runtime.branch.clone(),
+                    project: probe::git_project(&r.cwd),
                     cwd: r.cwd.clone(),
                     running: live.is_some(),
                     pid: live.and_then(|s| s.pid),

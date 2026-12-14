@@ -156,6 +156,10 @@ pub struct SessionInfo {
     /// Git branch checked out where the session's shell is.
     #[serde(default)]
     pub branch: Option<String>,
+    /// Top folder of the git repository the session is in. A worktree reports
+    /// the repository it was made from.
+    #[serde(default)]
+    pub project: Option<String>,
     /// False for a session that is remembered but has no process yet.
     pub running: bool,
     pub pid: Option<u32>,

@@ -572,6 +572,11 @@ fn a_worker_can_get_its_own_worktree_and_handoff() {
     assert_eq!(info.name.as_deref(), Some("feature/PROJ-7"));
     assert_eq!(info.branch.as_deref(), Some("feature/PROJ-7"));
     assert!(info.cwd.ends_with("/repo-feature-PROJ-7"), "{}", info.cwd);
+    // The worktree is a sibling folder, but it belongs to the repository.
+    let project = info.project.as_deref().unwrap();
+    assert!(project.ends_with("/repo"), "{project}");
+    let coordinator = sessions.iter().find(|x| x.id == parent).unwrap();
+    assert_eq!(coordinator.project.as_deref(), Some(project));
     let mut term = env.connect();
     attach(&mut term, &worker);
     read_until(&mut term, "task-received: Read handoff.md");

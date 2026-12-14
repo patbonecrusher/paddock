@@ -84,6 +84,70 @@ button:hover {
   margin-bottom: 2px;
 }
 
+/* A project: the sessions of one repository */
+
+.project {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 4px 6px 4px 4px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.project:first-child {
+  margin-top: 0;
+}
+
+.project:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.project .chevron {
+  width: 10px;
+  flex: none;
+  text-align: center;
+  font-size: 9px;
+}
+
+.project .chevron::before {
+  content: "▾";
+}
+
+.project.collapsed .chevron::before {
+  content: "▸";
+}
+
+.project .name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.project .count {
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.project[data-attention="asking"] {
+  background: color-mix(in srgb, var(--you) 24%, transparent);
+  box-shadow: inset 3px 0 0 var(--you);
+  color: var(--strong);
+}
+
+.project[data-attention="unread"] {
+  background: color-mix(in srgb, var(--ok) 16%, transparent);
+  box-shadow: inset 3px 0 0 var(--ok);
+  color: var(--strong);
+}
+
 .session .head {
   display: flex;
   align-items: center;
