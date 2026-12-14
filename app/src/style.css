@@ -538,6 +538,31 @@ main {
   color: var(--bad);
 }
 
+/* A zoomed terminal covers the others, which keep their place underneath. */
+.view.zoomed .cell.zoom {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: var(--bg);
+}
+
+.view.zoomed .cell.zoom::after {
+  display: none;
+}
+
+/* While zoomed the button stays lit, as the sign that more is hidden. */
+.view.zoomed .cell.zoom > .tools {
+  display: flex;
+}
+
+.view.zoomed .cell.zoom > .tools .z {
+  color: var(--you);
+}
+
+.view:not(.multi) .tools .z {
+  display: none;
+}
+
 /* A session's only terminal is closed from the sidebar. */
 .view:not(.multi) .tools .x {
   display: none;

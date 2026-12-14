@@ -42,6 +42,7 @@ place of ⌘, and Ctrl+Shift+Alt+D splits down.
 | ⌘T | New session |
 | ⌘1 … ⌘9 | Switch session |
 | ⌘D / ⇧⌘D | Split right / down |
+| ⇧⌘↩ | Zoom the focused terminal to fill the session, or put it back |
 | ⌘J | Next session waiting on you |
 | ⌘+ / ⌘− / ⌘0 | Terminal text larger / smaller / default |
 

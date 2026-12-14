@@ -384,7 +384,37 @@ function reconcile(): boolean {
   return placed;
 }
 
-/** A terminal's hover buttons: split right, split down, close. */
+/** The terminal filling its session's whole view for now, per session. */
+const zoomed = new Map<string, string>();
+
+/** Marks the view and its cells to match `zoomed`. Zoom ends by itself when
+ *  the terminal is gone or is the only one left. */
+function applyZoom(host: string) {
+  const view = views.get(host);
+  if (!view) return;
+  const all = leaves(layoutOf(host));
+  let id = zoomed.get(host);
+  if (id && (all.length < 2 || !all.includes(id))) {
+    zoomed.delete(host);
+    id = undefined;
+  }
+  view.classList.toggle("zoomed", id !== undefined);
+  for (const cell of view.querySelectorAll<HTMLElement>(".cell")) {
+    cell.classList.toggle("zoom", cell.dataset.id === id);
+  }
+}
+
+/** Lets one terminal of a split session fill the view, or puts it back. */
+function toggleZoom(host = activeId, id = host ? focusedPane(host) : null) {
+  if (!host || !id) return;
+  if (zoomed.get(host) === id) zoomed.delete(host);
+  else zoomed.set(host, id);
+  applyZoom(host);
+  markFocus(host, id);
+  if (host === activeId) focusActive();
+}
+
+/** A terminal's hover buttons: zoom, split right, split down, close. */
 function paneTools(host: string, id: string): HTMLElement {
   const tools = el("div", "tools");
   const button = (label: string, title: string, className: string, act: (b: HTMLButtonElement) => void) => {
@@ -401,6 +431,9 @@ function paneTools(host: string, id: string): HTMLElement {
     tools.append(b);
     return b;
   };
+  button("⤢", isMac ? "Zoom this terminal, or put it back (⇧⌘↩)" : "Zoom this terminal, or put it back (Ctrl+Shift+Enter)", "z", () =>
+    toggleZoom(host, id),
+  );
   button("◫", isMac ? "Split right (⌘D)" : "Split right (Ctrl+Shift+D)", "", () => split("row", host, id));
   button("⊟", isMac ? "Split down (⇧⌘D)" : "Split down (Ctrl+Shift+Alt+D)", "", () => split("col", host, id));
   const close = button("×", "Close this terminal", "x", () => {
@@ -496,6 +529,7 @@ function syncView(host: string): boolean {
   view.classList.toggle("multi", !("leaf" in tree));
   view.replaceChildren(buildNode(host, tree));
   built.set(host, shape);
+  applyZoom(host);
   markFocus(host, focusedPane(host));
   return true;
 }
@@ -567,6 +601,8 @@ function newSession() {
 /** Opens another terminal beside (`row`) or below (`col`) one of a session's. */
 function split(dir: "row" | "col", host = activeId, target = host ? focusedPane(host) : null) {
   if (!host || !target || !connected) return;
+  // The new terminal has to be seen.
+  zoomed.delete(host);
   const cwd = sessions.find((s) => s.id === target)?.cwd ?? null;
   pendingSplit = { host, target, dir };
   invoke("create_session", { cwd, paneOf: host }).catch((err) => {
@@ -1351,6 +1387,9 @@ window.addEventListener(
     else if (code === "Minus" || code === "NumpadSubtract") zoom(-1);
     else if (code === "Digit0") zoom(0);
     else if (code === "KeyJ") jumpToWaiting();
+    // With Shift on macOS; elsewhere Shift is already part of the shortcut.
+    else if (code === "Enter" && (event.shiftKey || !isMac)) toggleZoom();
+    else if (code === "Enter") handled = false;
     else if (code === "KeyT") newSession();
     // Split right, or down with Shift on macOS and Alt elsewhere.
     else if (code === "KeyD") split((isMac ? event.shiftKey : event.altKey) ? "col" : "row");
