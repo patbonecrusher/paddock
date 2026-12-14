@@ -66,6 +66,9 @@ struct Session {
 }
 
 /// What the poller last saw in a running session. Not persisted.
+/// How much recent output is searched for Claude Code's trust question.
+const TRUST_TAIL: usize = 8192;
+
 #[derive(Default, Clone, PartialEq)]
 struct Runtime {
     command: Option<String>,
@@ -79,6 +82,8 @@ struct Runtime {
     branch: Option<String>,
     /// The name the user gave the conversation in Claude Code, if they did.
     chosen_name: Option<String>,
+    /// A prompt on screen from a Claude Code that has not registered yet.
+    asking: Option<String>,
 }
 
 struct Inner {
@@ -166,6 +171,7 @@ impl Inner {
                     running: live.is_some(),
                     pid: live.and_then(|s| s.pid),
                     command: runtime.command,
+                    asking: runtime.asking.filter(|_| live.is_some()),
                     claude: if live.is_some() {
                         runtime.claude
                     } else {
@@ -542,7 +548,9 @@ fn worker_state(daemon: &Daemon, id: &str) -> ServerMsg {
     let inner = daemon.inner.lock().unwrap();
     let runtime = inner.runtime.get(id).cloned().unwrap_or_default();
     let claude = runtime.claude.as_ref();
-    let waiting = claude.and_then(|c| c.waiting.clone());
+    let waiting = claude
+        .and_then(|c| c.waiting.clone())
+        .or_else(|| runtime.asking.clone());
     let state = if inner.store.get(id).is_none() {
         "gone"
     } else if !inner.live.contains_key(id) {
@@ -877,11 +885,18 @@ fn poll(daemon: &Daemon, watcher: &mut agents::Watcher) {
             seen_claude: false,
             branch: None,
             chosen_name,
+            asking: None,
         };
         let at_prompt = foreground == Some(pid);
+        // A program is in front and it is not a Claude Code we can see yet.
+        let asking = (runtime.claude.is_none() && !at_prompt)
+            .then(|| session.state.lock().unwrap().scrollback.tail(TRUST_TAIL))
+            .filter(|tail| attention::trust_prompt(tail))
+            .map(|_| "Claude Code is asking whether to trust this folder".to_string());
         let cwd = probe::cwd_of(pid);
         let runtime = Runtime {
             branch: cwd.as_deref().and_then(probe::git_branch),
+            asking,
             ..runtime
         };
         seen.push((session, cwd, runtime, at_prompt));

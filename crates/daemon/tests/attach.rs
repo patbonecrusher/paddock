@@ -745,3 +745,23 @@ fn renaming_a_coordinator_renames_its_session_and_tells_its_workers() {
     let renamed = sessions.iter().find(|x| x.id == worker).unwrap();
     assert_eq!(renamed.parent.as_deref(), Some(parent.as_str()));
 }
+
+#[test]
+fn a_trust_question_shows_as_waiting_for_the_user() {
+    let env = Env::new("trust");
+    let mut watch = env.connect();
+    write_control(&mut watch, &ClientMsg::Watch).unwrap();
+    let id = create(&mut watch, env.work());
+    let mut term = env.connect();
+    attach(&mut term, &id);
+    // Something in front that is not a Claude Code the daemon can see,
+    // ending its output the way the trust dialog does.
+    write_data(&mut term, b"printf 'Yes, I trust this %s\\n' folder; cat\n").unwrap();
+    let sessions = sessions_until(&mut watch, |s| s.iter().any(|x| x.id == id && x.asking.is_some()));
+    let info = sessions.iter().find(|x| x.id == id).unwrap();
+    assert!(info.asking.as_deref().unwrap().contains("trust"));
+
+    // Answered: the program goes away and so does the flag.
+    write_data(&mut term, b"\x04").unwrap();
+    sessions_until(&mut watch, |s| s.iter().any(|x| x.id == id && x.asking.is_none()));
+}

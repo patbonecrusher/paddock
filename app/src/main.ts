@@ -52,6 +52,8 @@ interface SessionInfo {
   running: boolean;
   pid: number | null;
   command: string | null;
+  /** A prompt on screen before Claude Code has registered, e.g. its trust question. */
+  asking?: string | null;
   claude: ClaudeInfo | null;
 }
 
@@ -752,6 +754,8 @@ interface Row {
   title: HTMLElement;
   sub: HTMLElement;
   meta: HTMLElement;
+  gauge: HTMLElement;
+  gaugeFill: HTMLElement;
   close: HTMLButtonElement;
   agents: HTMLElement;
   agentRows: Map<string, AgentRow>;
@@ -773,14 +777,17 @@ function createRow(info: SessionInfo): Row {
   const folded = el("li", "folded");
   const clear = el("li", "clear");
   const meta = el("div", "meta");
+  const gauge = el("div", "gauge");
+  const gaugeFill = el("div", "gauge-fill");
+  gauge.append(gaugeFill);
   text.append(title, sub, meta);
-  head.append(marker, text, close);
+  head.append(marker, text, close, gauge);
   item.append(head, agents);
 
   close.type = "button";
   close.textContent = "×";
   close.title = "Close session";
-  const row: Row = { info, item, head, marker, title, sub, meta, close, agents, agentRows: new Map(), folded, clear };
+  const row: Row = { info, item, head, marker, title, sub, meta, gauge, gaugeFill, close, agents, agentRows: new Map(), folded, clear };
   clear.addEventListener("click", () => {
     const claude = row.info.claude;
     if (claude) dismiss(claude.session_id, claude.agents);
@@ -912,7 +919,14 @@ function render() {
     setText(row.meta, usage.text);
     row.meta.hidden = usage.text === "";
     // Amber from 70% full, red from 90%: time to think about compacting.
-    row.meta.dataset.level = usage.fill === null || usage.fill < 0.7 ? "ok" : usage.fill < 0.9 ? "high" : "full";
+    const level = usage.fill === null || usage.fill < 0.7 ? "ok" : usage.fill < 0.9 ? "high" : "full";
+    row.meta.dataset.level = level;
+    // The same reading as a line along the bottom of the card.
+    row.gauge.hidden = usage.fill === null;
+    row.gauge.dataset.level = level;
+    const width = `${((usage.fill ?? 0) * 100).toFixed(1)}%`;
+    if (row.gaugeFill.style.width !== width) row.gaugeFill.style.width = width;
+    row.gauge.title = usage.fill === null ? "" : `Context ${Math.round(usage.fill * 100)}% used`;
     updateAgents(row, s.claude?.session_id ?? "", s.claude?.agents ?? []);
     return row.item;
   });
@@ -949,6 +963,7 @@ type Attention = { kind: "approval" | "turn"; text: string };
 /** Why a session is waiting on the user, if it is: Claude Code is blocked on a
  *  prompt, or it has finished its turn. */
 function attention(s: SessionInfo): Attention | null {
+  if (s.running && s.asking) return { kind: "approval", text: s.asking };
   if (!s.running || !s.claude) return null;
   if (s.claude.waiting) return { kind: "approval", text: s.claude.waiting };
   if (s.claude.status === "idle") return { kind: "turn", text: "Finished, waiting for you" };

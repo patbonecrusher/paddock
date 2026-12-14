@@ -161,6 +161,10 @@ pub struct SessionInfo {
     pub pid: Option<u32>,
     /// Foreground program, when it is not the shell itself.
     pub command: Option<String>,
+    /// Set while the session is stopped at a prompt that Claude Code shows
+    /// before it has registered itself: its question whether to trust the folder.
+    #[serde(default)]
+    pub asking: Option<String>,
     /// Set while Claude Code is in the foreground, or due to be resumed.
     pub claude: Option<ClaudeInfo>,
 }

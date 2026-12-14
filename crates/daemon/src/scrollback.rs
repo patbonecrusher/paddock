@@ -222,6 +222,12 @@ impl Scrollback {
         out
     }
 
+    /// The most recent output, at most `limit` bytes of it.
+    pub fn tail(&self, limit: usize) -> Vec<u8> {
+        let skip = self.buf.len().saturating_sub(limit);
+        self.buf.iter().skip(skip).copied().collect()
+    }
+
     /// Stops mirroring to disk and deletes the file.
     pub fn discard(&mut self) {
         self.file = None;

@@ -196,6 +196,36 @@ button:hover {
   color: #d9605a;
 }
 
+/* How full the context is: a thin line along the bottom of the card. */
+.session .head {
+  position: relative;
+}
+
+.session .gauge {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 1px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.session .gauge-fill {
+  height: 100%;
+  background: var(--muted);
+  transition: width 0.3s ease;
+}
+
+.session .gauge[data-level="high"] .gauge-fill {
+  background: var(--warn);
+}
+
+.session .gauge[data-level="full"] .gauge-fill {
+  background: #d9605a;
+}
+
 .session .close {
   visibility: hidden;
   border: none;
