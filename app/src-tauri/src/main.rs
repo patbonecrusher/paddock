@@ -309,9 +309,13 @@ fn open_settings(app: &AppHandle) {
         let _ = window.set_focus();
         return;
     }
+    // For checking a pane without a hand on its tab.
+    let pane = std::env::var("PADDOCK_OPEN_SETTINGS").unwrap_or_default();
+    let first = if pane == "themes" { "themes" } else { "general" };
     let built = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
+        .initialization_script(format!("window.__pane = '{first}';"))
         .title("Settings")
-        .inner_size(480.0, 570.0)
+        .inner_size(560.0, 600.0)
         .resizable(false)
         .minimizable(false)
         .maximizable(false)

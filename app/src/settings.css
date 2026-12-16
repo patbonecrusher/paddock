@@ -23,6 +23,175 @@ body.settings {
   cursor: default;
 }
 
+body.settings {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+#tabs {
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+  padding: 10px 0 9px;
+  border-bottom: 1px solid var(--border);
+}
+
+#tabs button,
+.segments button {
+  padding: 3px 14px;
+  border-color: transparent;
+  background: none;
+  color: var(--muted);
+}
+
+#tabs button[aria-selected="true"],
+.segments button[aria-pressed="true"] {
+  border-color: var(--edge);
+  background: var(--active);
+  color: var(--text);
+}
+
+.pane {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+#themes {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.tools {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 12px 18px 10px;
+}
+
+.tools input {
+  flex: 1;
+  padding: 4px 7px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.segments {
+  display: flex;
+  gap: 2px;
+}
+
+#gallery {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px 12px;
+  align-content: start;
+  padding: 4px 18px 18px;
+}
+
+#none {
+  padding: 0 18px 18px;
+}
+
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.card input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.shot {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  height: 74px;
+  box-sizing: border-box;
+  padding: 8px 9px;
+  overflow: hidden;
+  border-radius: 7px;
+  box-shadow: 0 0 0 1px var(--edge);
+  font: 9px/1.45 ui-monospace, "SF Mono", Menlo, monospace;
+  white-space: nowrap;
+}
+
+.shot.both {
+  flex-direction: row;
+  gap: 0;
+  padding: 0;
+}
+
+.shot.both .shot {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.line {
+  display: block;
+  overflow: hidden;
+}
+
+.dots {
+  display: flex;
+  gap: 4px;
+  margin-top: auto;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.card:hover .shot {
+  box-shadow: 0 0 0 1px var(--muted);
+}
+
+.card input:checked + .shot {
+  box-shadow: 0 0 0 2px var(--you);
+}
+
+.card input:focus-visible + .shot {
+  box-shadow: 0 0 0 2px var(--you), 0 0 0 4px var(--active);
+}
+
+.name {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card input:checked ~ .name {
+  color: var(--text);
+}
+
 form {
   display: grid;
   grid-template-columns: 110px 1fr;
@@ -79,7 +248,9 @@ select {
   min-width: 180px;
 }
 
-input:focus,
+input[type="text"]:focus,
+input[type="number"]:focus,
+input[type="search"]:focus,
 select:focus {
   outline: 2px solid var(--you);
   outline-offset: -1px;

@@ -1,6 +1,7 @@
 //! Colour themes: the window's own colours and the terminal's palette.
 import type { ITheme } from "@xterm/xterm";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { PALETTES } from "./theme-palettes";
 
 interface Ui {
   /** Terminal and main background. */
@@ -43,7 +44,7 @@ function ansi(colors: string[]): ITheme {
   };
 }
 
-export const THEMES: Theme[] = [
+const BUILT_IN: Theme[] = [
   {
     id: "paddock-dark",
     name: "Paddock Dark",
@@ -174,6 +175,72 @@ export const THEMES: Theme[] = [
       ]),
     },
   },
+];
+
+type Rgb = [number, number, number];
+const rgb = (hex: string): Rgb => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as Rgb;
+const hex = (c: Rgb) => "#" + c.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+/** `a` moved towards `b` by `t` (0 to 1). */
+const mix = (a: string, b: string, t: number) => {
+  const [x, y] = [rgb(a), rgb(b)];
+  return hex(x.map((v, i) => v + (y[i] - v) * t) as Rgb);
+};
+function luminance(color: string): number {
+  const [r, g, b] = rgb(color).map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+function contrast(a: string, b: string): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+/** `color`, pulled towards `towards` until it can be read on `bg`. */
+function legible(color: string, bg: string, towards: string, min = 3): string {
+  let out = color;
+  for (let step = 1; step <= 10 && contrast(out, bg) < min; step++) out = mix(color, towards, step / 10);
+  return out;
+}
+
+/** A theme made from a terminal colour scheme: the window's colours are worked out from it. */
+function derive(name: string, colors: string[]): Theme {
+  const [bg, fgRaw, cursor, selection, ...ansi16] = colors;
+  const dark = luminance(bg) < 0.4;
+  const far = dark ? "#ffffff" : "#000000";
+  const fg = legible(fgRaw, bg, far, 4.5);
+  const [, red, green, yellow, blue] = ansi16;
+  const signal = (c: string) => legible(c, bg, far);
+  return {
+    id: name.toLowerCase().replace(/\+/g, "-plus").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
+    name,
+    dark,
+    ui: {
+      bg,
+      bar: mix(bg, fg, 0.05),
+      hover: mix(bg, fg, 0.1),
+      active: mix(bg, fg, 0.16),
+      border: mix(bg, fg, 0.13),
+      edge: mix(bg, fg, 0.24),
+      text: fg,
+      strong: mix(fg, far, 0.6),
+      muted: legible(mix(fg, bg, 0.45), bg, fg),
+      ok: signal(green),
+      warn: signal(yellow),
+      bad: signal(red),
+      off: mix(fg, bg, 0.6),
+      you: signal(blue),
+    },
+    term: { background: bg, foreground: fgRaw, cursor, selectionBackground: selection, ...ansi(ansi16) },
+  };
+}
+
+/** Paddock's own themes first, then the imported schemes by name. */
+export const THEMES: Theme[] = [
+  ...BUILT_IN,
+  ...PALETTES.map(([name, colors]) => derive(name, colors.split(" "))).filter(
+    (theme) => !BUILT_IN.some((own) => own.id === theme.id),
+  ),
 ];
 
 /** Follows the system's light or dark appearance. */

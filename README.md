@@ -34,6 +34,8 @@ place of ⌘, and Ctrl+Shift+Alt+D splits down.
 - **Know who is waiting.** Rows turn blue when a session is asking you something and green when it has finished
   while you were elsewhere. A notification and a dock badge tell you when the window is in the background, and ⌘J
   jumps to the next session that is waiting.
+- **Themes.** Settings (⌘,) has a gallery of over 80 colour themes, each with a small preview; picking one recolours
+  the whole window at once.
 
 ## Keys
 
@@ -143,3 +145,6 @@ TypeScript interface), `hooks` and `skills` (the Claude Code pieces above).
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+Most colour themes come from [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes) (MIT);
+`Tools/import-themes.py` brings in more.

@@ -6,11 +6,23 @@
     <title>Settings</title>
   </head>
   <body class="settings">
-    <form id="settings" autocomplete="off">
-      <h2>Appearance</h2>
-      <label for="theme">Theme</label>
-      <div><select id="theme"></select></div>
-
+    <nav id="tabs" role="tablist">
+      <button type="button" role="tab" data-pane="general" aria-selected="true">General</button>
+      <button type="button" role="tab" data-pane="themes" aria-selected="false">Themes</button>
+    </nav>
+    <section id="themes" class="pane" hidden>
+      <div class="tools">
+        <input id="filter" type="search" spellcheck="false" autocomplete="off" placeholder="Search themes" />
+        <div id="kind" class="segments">
+          <button type="button" data-kind="all" aria-pressed="true">All</button>
+          <button type="button" data-kind="dark" aria-pressed="false">Dark</button>
+          <button type="button" data-kind="light" aria-pressed="false">Light</button>
+        </div>
+      </div>
+      <div id="gallery" role="radiogroup" aria-label="Theme"></div>
+      <p id="none" class="hint" hidden>No theme matches.</p>
+    </section>
+    <form id="settings" class="pane" autocomplete="off">
       <h2>Terminal</h2>
       <label for="fontFamily">Font</label>
       <div>
