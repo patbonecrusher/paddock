@@ -596,10 +596,10 @@ fn a_worker_can_get_its_own_worktree_and_handoff() {
     let mut term = env.connect();
     attach(&mut term, &second);
     let seen = read_until(&mut term, "task-received: second look");
-    assert!(
-        seen.contains(r#"settings-received: {"sandbox":{"allowUnsandboxedCommands":false"#),
-        "{seen}"
-    );
+    // The order of the settings' keys is not fixed.
+    assert!(seen.contains(r#"settings-received: {"sandbox":{"#), "{seen}");
+    assert!(seen.contains(r#""allowUnsandboxedCommands":false"#), "{seen}");
+    assert!(seen.contains(r#""enabled":true"#), "{seen}");
     assert!(seen.contains(r#"repo/.git"]"#), "{seen}");
     assert!(seen.contains("mode-received: acceptEdits"), "{seen}");
 
