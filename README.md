@@ -77,7 +77,7 @@ and add it to `~/.claude/settings.json` for these four events:
 
 The hook does nothing outside Paddock: it exits at once unless the session was started by the app.
 
-**The skill** teaches a coordinating Claude to use `paddock`:
+**The skill** teaches a coordinating Claude to use `paddock`. Install or update it from Settings > Setup, or by hand:
 
 ```sh
 mkdir -p ~/.claude/skills/paddock-workers
@@ -85,6 +85,11 @@ cp /Applications/Paddock.app/Contents/Resources/skills/paddock-workers/SKILL.md 
 ```
 
 Then, in a session inside a repository, ask Claude to "use workers" or to "start a worker on ticket PROJ-123".
+
+A note in the status bar says when the skill is missing or differs from the one in the app, and when the background
+service is older than the app needs. The service keeps running the version it was started with, across app updates;
+Settings > Setup has a Restart button for it. Restarting ends the programs running in the terminals; the sessions
+come back in their folders with their scrollback, and Claude Code conversations resume.
 
 ## The `paddock` command
 

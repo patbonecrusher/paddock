@@ -9,6 +9,7 @@
     <nav id="tabs" role="tablist">
       <button type="button" role="tab" data-pane="general" aria-selected="true">General</button>
       <button type="button" role="tab" data-pane="themes" aria-selected="false">Themes</button>
+      <button type="button" role="tab" data-pane="setup" aria-selected="false">Setup</button>
     </nav>
     <section id="themes" class="pane" hidden>
       <div class="tools">
@@ -22,7 +23,49 @@
       <div id="gallery" role="radiogroup" aria-label="Theme"></div>
       <p id="none" class="hint" hidden>No theme matches.</p>
     </section>
-    <form id="settings" class="pane" autocomplete="off">
+    <section id="setup" class="pane grid" hidden>
+      <h2>Claude Code</h2>
+      <span class="side">Workers skill</span>
+      <div>
+        <span id="skill-state" class="state"></span>
+        <button id="skill-install" type="button" hidden>Install</button>
+        <p class="hint">
+          Teaches Claude Code to start workers you can watch and talk to. Goes in <span id="skill-path"></span>.
+        </p>
+      </div>
+      <span class="side">Hook</span>
+      <div>
+        <span id="hook-state" class="state"></span>
+        <p class="hint">
+          Lets the sidebar show when a session is asking you something. It is set up by hand: see “Setting up Claude
+          Code” in the README.
+        </p>
+      </div>
+
+      <h2>Background service</h2>
+      <span class="side">Version</span>
+      <div>
+        <span id="daemon-state" class="state"></span>
+        <p class="hint">
+          The service keeps your terminals running while the window is closed. It stays on the version it was started
+          with until it is restarted.
+        </p>
+      </div>
+      <span></span>
+      <div>
+        <button id="restart" type="button">Restart…</button>
+        <div id="restart-ask" hidden>
+          <p class="warn">
+            Restarting ends whatever is running in every terminal. The sessions come back in their folders with their
+            scrollback, and Claude Code conversations resume.
+          </p>
+          <button id="restart-no" type="button">Cancel</button>
+          <button id="restart-yes" type="button" class="danger">Restart Now</button>
+        </div>
+        <p id="setup-error" class="warn" hidden></p>
+      </div>
+    </section>
+    <form id="settings" class="pane grid" autocomplete="off">
       <h2>Terminal</h2>
       <label for="fontFamily">Font</label>
       <div>

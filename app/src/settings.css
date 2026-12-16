@@ -193,7 +193,7 @@ body.settings {
   color: var(--text);
 }
 
-form {
+.grid {
   display: grid;
   grid-template-columns: 110px 1fr;
   gap: 8px 12px;
@@ -217,7 +217,7 @@ h2:first-child {
   margin-top: 0;
 }
 
-form > label:not(.check),
+.grid > label:not(.check),
 .side {
   text-align: right;
   color: var(--text);
@@ -291,4 +291,46 @@ button {
 
 button:active {
   background: var(--hover);
+}
+
+.pane.grid {
+  align-content: start;
+}
+
+.state::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+.state[data-good="true"]::before {
+  background: var(--ok);
+}
+
+.state + button {
+  margin-left: 10px;
+}
+
+.warn {
+  margin: 0 0 8px;
+  color: var(--text);
+}
+
+#setup-error {
+  margin-top: 8px;
+  color: var(--bad);
+}
+
+button:disabled {
+  opacity: 0.5;
+}
+
+button.danger {
+  margin-left: 6px;
+  border-color: var(--bad);
+  color: var(--bad);
 }

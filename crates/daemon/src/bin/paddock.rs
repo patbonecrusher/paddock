@@ -58,8 +58,8 @@ fn connect() -> Result<UnixStream, String> {
     let mut stream = UnixStream::connect(socket_path())
         .map_err(|e| format!("cannot reach the Paddock daemon: {e}"))?;
     match next(&mut stream)? {
-        ServerMsg::Hello { protocol } if protocol == PROTOCOL => Ok(stream),
-        ServerMsg::Hello { protocol } => Err(format!(
+        ServerMsg::Hello { protocol, .. } if protocol == PROTOCOL => Ok(stream),
+        ServerMsg::Hello { protocol, .. } => Err(format!(
             "the daemon speaks protocol {protocol}, this paddock speaks {PROTOCOL}; restart the daemon"
         )),
         other => Err(format!("unexpected greeting: {other:?}")),

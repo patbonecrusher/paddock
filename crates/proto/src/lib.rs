@@ -81,6 +81,9 @@ pub enum ServerMsg {
     /// Sent first on every connection.
     Hello {
         protocol: u32,
+        /// The daemon's release, e.g. "0.1.11". Empty from daemons older than that.
+        #[serde(default)]
+        version: String,
     },
     Sessions {
         sessions: Vec<SessionInfo>,

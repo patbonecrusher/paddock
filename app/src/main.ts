@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { homeDir } from "@tauri-apps/api/path";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -715,7 +716,7 @@ async function watch() {
         lostDaemon("lost the daemon, reconnecting");
         break;
       case "outdated":
-        outdated = `the running daemon is from another build (protocol ${event.daemon}, app ${event.app}). Run: pkill paddock-daemon (this ends its shells)`;
+        outdated = `the background service is from another build (protocol ${event.daemon}, app ${event.app}). Restart it from Settings > Setup (this ends its shells)`;
         renderStatus();
         break;
     }
@@ -1469,3 +1470,27 @@ homeDir()
   })
   .catch(() => {});
 void watch();
+
+// --- Setup note: the skill or the background service needs attention ----------
+
+interface Setup {
+  daemon_stale: boolean;
+  skill: "current" | "outdated" | "missing";
+}
+
+const setupNote = document.getElementById("setup-note") as HTMLButtonElement;
+setupNote.addEventListener("click", () => void invoke("show_settings", { pane: "setup" }));
+
+async function checkSetup() {
+  const setup = await invoke<Setup>("setup_status").catch(() => null);
+  const notes: string[] = [];
+  if (setup?.skill === "missing") notes.push("Workers skill not installed");
+  if (setup?.skill === "outdated") notes.push("Workers skill differs from this app's");
+  if (setup?.daemon_stale) notes.push("Background service needs a restart");
+  setupNote.hidden = notes.length === 0;
+  setupNote.textContent = notes.length > 1 ? `${notes.length} setup items` : (notes[0] ?? "");
+  setupNote.title = [...notes, "Click to open Settings > Setup"].join("\n");
+}
+void listen("setup", () => void checkSetup());
+window.addEventListener("focus", () => void checkSetup());
+void checkSetup();

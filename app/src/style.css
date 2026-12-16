@@ -820,3 +820,19 @@ main {
   -webkit-user-select: none;
   user-select: none;
 }
+
+#setup-note {
+  margin-left: auto;
+  padding: 1px 9px;
+  border: 1px solid var(--warn);
+  border-radius: 9px;
+  background: none;
+  color: var(--warn);
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+#setup-note:hover {
+  background: var(--hover);
+}

@@ -1,5 +1,7 @@
 //! The Settings window. Every change is saved, and applied, at once.
 import "./settings.css";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { DEFAULTS, loadSettings, normalize, onSettings, saveSettings, type Settings } from "./settings";
 import { SYSTEM, THEMES, applyTheme, onSystemAppearance, resolveTheme, type Theme } from "./themes";
@@ -141,12 +143,82 @@ function showTheme(id: string, reveal: boolean) {
 const tabs = [...document.querySelectorAll<HTMLButtonElement>("#tabs button")];
 function openPane(id: string) {
   for (const tab of tabs) tab.setAttribute("aria-selected", String(tab.dataset.pane === id));
-  document.getElementById("themes")!.hidden = id !== "themes";
-  form.hidden = id === "themes";
+  for (const pane of ["general", "themes", "setup"]) {
+    (pane === "general" ? form : document.getElementById(pane)!).hidden = pane !== id;
+  }
   if (id === "themes") showTheme(current.theme, true);
+  if (id === "setup") void showSetup();
   sessionStorage.setItem("pane", id);
 }
 for (const tab of tabs) tab.addEventListener("click", () => openPane(tab.dataset.pane!));
+// Another window asked for a pane, e.g. the main window's setup note.
+void listen<string>("pane", (event) => openPane(event.payload));
+
+// ---- setup: the skill, the hook and the background service ----
+
+interface Setup {
+  app: string;
+  daemon: string | null;
+  daemon_stale: boolean;
+  skill: "current" | "outdated" | "missing";
+  skill_path: string;
+  hook: boolean;
+}
+
+const el = (id: string) => document.getElementById(id)!;
+function state(id: string, text: string, good: boolean) {
+  el(id).textContent = text;
+  el(id).dataset.good = String(good);
+}
+function setupError(err: unknown) {
+  el("setup-error").textContent = err ? String(err) : "";
+  el("setup-error").hidden = !err;
+}
+
+async function showSetup() {
+  const setup = await invoke<Setup>("setup_status");
+  const skill = { current: "Installed", outdated: "Differs from the one in this app", missing: "Not installed" };
+  state("skill-state", skill[setup.skill], setup.skill === "current");
+  el("skill-install").hidden = setup.skill === "current";
+  el("skill-install").textContent = setup.skill === "missing" ? "Install" : "Update";
+  el("skill-path").textContent = setup.skill_path.replace(/^\/(Users|home)\/[^/]+/, "~");
+  state("hook-state", setup.hook ? "Set up" : "Not set up", setup.hook);
+  const version =
+    setup.daemon === null ? "Not running" : setup.daemon === "" ? `Older than 0.1.11` : setup.daemon;
+  const same = setup.daemon === setup.app;
+  state(
+    "daemon-state",
+    same ? `${version}, the same as this app` : `${version} (this app is ${setup.app})`,
+    !setup.daemon_stale && setup.daemon !== null,
+  );
+  el("daemon-state").title = setup.daemon_stale ? "Restart it to get everything this app shows." : "";
+}
+
+el("skill-install").addEventListener("click", () => {
+  setupError(null);
+  invoke("install_skill").catch(setupError);
+});
+function askRestart(asking: boolean) {
+  el("restart").hidden = asking;
+  el("restart-ask").hidden = !asking;
+}
+el("restart").addEventListener("click", () => askRestart(true));
+el("restart-no").addEventListener("click", () => askRestart(false));
+el("restart-yes").addEventListener("click", () => {
+  setupError(null);
+  askRestart(false);
+  (el("restart") as HTMLButtonElement).disabled = true;
+  invoke("restart_daemon")
+    .catch(setupError)
+    .finally(() => {
+      (el("restart") as HTMLButtonElement).disabled = false;
+      void showSetup();
+    });
+});
+void listen("setup", () => void showSetup());
+window.addEventListener("focus", () => {
+  if (!el("setup").hidden) void showSetup();
+});
 
 /** Shows `settings` in the form, leaving alone the field being typed in. */
 function show(settings: Settings) {

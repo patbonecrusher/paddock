@@ -68,8 +68,8 @@ fn watch(conns: State<Conns>, on_event: Channel<UiEvent>) -> Result<(), String> 
         let mut reader = BufReader::new(read_half);
         while let Ok(Some(frame)) = read_frame::<_, ServerMsg>(&mut reader) {
             let event = match frame {
-                Frame::Control(ServerMsg::Hello { protocol }) if protocol == PROTOCOL => continue,
-                Frame::Control(ServerMsg::Hello { protocol }) => {
+                Frame::Control(ServerMsg::Hello { protocol, .. }) if protocol == PROTOCOL => continue,
+                Frame::Control(ServerMsg::Hello { protocol, .. }) => {
                     UiEvent::Local(LocalEvent::Outdated {
                         daemon: protocol,
                         app: PROTOCOL,
@@ -302,16 +302,154 @@ fn set_settings(app: AppHandle, settings: serde_json::Value) -> Result<(), Strin
     app.emit("settings", settings).map_err(|e| e.to_string())
 }
 
+/// The oldest daemon that has everything this app shows. Raise it to the
+/// release in hand whenever the daemon gains something the app relies on.
+const DAEMON_WANTED: &str = "0.1.11";
+
+const SKILL: &str = "skills/paddock-workers/SKILL.md";
+
+/// Claude Code's own folder.
+fn claude_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR") {
+        return PathBuf::from(dir);
+    }
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".claude")
+}
+
+/// The skill as shipped inside this app.
+fn bundled_skill(app: &AppHandle) -> Result<Vec<u8>, String> {
+    let dir = app.path().resource_dir().map_err(|e| e.to_string())?;
+    fs::read(dir.join(SKILL)).map_err(|e| format!("the skill is missing from this app: {e}"))
+}
+
+#[derive(Serialize)]
+struct SetupStatus {
+    /// This app's release.
+    app: String,
+    /// The running daemon's release: empty when it is too old to say, absent
+    /// when no daemon is running.
+    daemon: Option<String>,
+    /// Whether the daemon is older than this app needs.
+    daemon_stale: bool,
+    /// `current`, `outdated` (differs from the one shipped here) or `missing`.
+    skill: &'static str,
+    skill_path: String,
+    /// Whether Claude Code's settings mention the hook.
+    hook: bool,
+}
+
+fn release(version: &str) -> Vec<u32> {
+    version.split('.').map(|part| part.parse().unwrap_or(0)).collect()
+}
+
+/// The release of the daemon on the socket, without starting one.
+fn daemon_version() -> Option<String> {
+    let stream = UnixStream::connect(socket_path()).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
+    match read_frame::<_, ServerMsg>(&mut BufReader::new(stream)) {
+        Ok(Some(Frame::Control(ServerMsg::Hello { version, .. }))) => Some(version),
+        _ => None,
+    }
+}
+
+/// What is set up outside the app: the daemon in use, the skill and the hook.
+#[tauri::command(async)]
+fn setup_status(app: AppHandle) -> SetupStatus {
+    let installed = claude_dir().join(SKILL);
+    let skill = match (fs::read(&installed), bundled_skill(&app)) {
+        (Err(_), _) => "missing",
+        (Ok(have), Ok(shipped)) if have != shipped => "outdated",
+        _ => "current",
+    };
+    let hook = fs::read_to_string(claude_dir().join("settings.json"))
+        .map(|text| text.contains("paddock-hook"))
+        .unwrap_or(false);
+    let daemon = daemon_version();
+    SetupStatus {
+        app: env!("CARGO_PKG_VERSION").into(),
+        daemon_stale: daemon.as_deref().is_some_and(|v| release(v) < release(DAEMON_WANTED)),
+        daemon,
+        skill,
+        skill_path: installed.display().to_string(),
+        hook,
+    }
+}
+
+/// Copies the skill shipped in this app into Claude Code's skills.
+#[tauri::command(async)]
+fn install_skill(app: AppHandle) -> Result<(), String> {
+    let shipped = bundled_skill(&app)?;
+    let target = claude_dir().join(SKILL);
+    fs::create_dir_all(target.parent().unwrap()).map_err(|e| e.to_string())?;
+    fs::write(&target, shipped).map_err(|e| format!("cannot write {}: {e}", target.display()))?;
+    app.emit("setup", ()).map_err(|e| e.to_string())
+}
+
+/// The process on the other end of the daemon socket.
+fn daemon_pid(stream: &UnixStream) -> Option<i32> {
+    use std::os::fd::AsRawFd;
+    let fd = stream.as_raw_fd();
+    #[cfg(target_os = "macos")]
+    {
+        let mut pid: libc::pid_t = 0;
+        let mut len = size_of::<libc::pid_t>() as libc::socklen_t;
+        let done = unsafe {
+            libc::getsockopt(fd, libc::SOL_LOCAL, libc::LOCAL_PEERPID, (&raw mut pid).cast(), &mut len)
+        };
+        (done == 0 && pid > 0).then_some(pid)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
+        let mut len = size_of::<libc::ucred>() as libc::socklen_t;
+        let done = unsafe {
+            libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_PEERCRED, (&raw mut cred).cast(), &mut len)
+        };
+        (done == 0 && cred.pid > 0).then_some(cred.pid)
+    }
+}
+
+/// Stops the running daemon and starts the one shipped with this app. The
+/// programs in its terminals end; the sessions themselves come back.
+#[tauri::command(async)]
+fn restart_daemon(app: AppHandle) -> Result<(), String> {
+    if let Ok(stream) = UnixStream::connect(socket_path()) {
+        let pid = daemon_pid(&stream).ok_or("cannot tell which process the daemon is")?;
+        drop(stream);
+        if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
+            return Err(format!("cannot stop the daemon (process {pid})"));
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            if Instant::now() > deadline {
+                return Err(format!("the daemon (process {pid}) did not stop"));
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+    // The main window reconnects by itself; this covers it being closed.
+    connect_or_spawn()?;
+    app.emit("setup", ()).map_err(|e| e.to_string())
+}
+
+/// Opens Settings, on `pane` when one is named.
+#[tauri::command]
+fn show_settings(app: AppHandle, pane: Option<String>) {
+    open_settings(&app, pane.as_deref());
+}
+
 /// Opens the Settings window, or brings it forward if it is already open.
-fn open_settings(app: &AppHandle) {
+fn open_settings(app: &AppHandle, pane: Option<&str>) {
+    let pane = pane.filter(|p| ["general", "themes", "setup"].contains(p));
     if let Some(window) = app.get_webview_window("settings") {
         let _ = window.unminimize();
         let _ = window.set_focus();
+        if let Some(pane) = pane {
+            let _ = window.emit("pane", pane);
+        }
         return;
     }
-    // For checking a pane without a hand on its tab.
-    let pane = std::env::var("PADDOCK_OPEN_SETTINGS").unwrap_or_default();
-    let first = if pane == "themes" { "themes" } else { "general" };
+    let first = pane.unwrap_or("general");
     let built = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
         .initialization_script(format!("window.__pane = '{first}';"))
         .title("Settings")
@@ -349,14 +487,15 @@ fn main() {
         .menu(app_menu)
         .on_menu_event(|app, event| {
             if event.id() == "settings" {
-                open_settings(app);
+                open_settings(app, None);
             }
         })
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             // For checking the Settings window without a hand on the menu.
-            if std::env::var_os("PADDOCK_OPEN_SETTINGS").is_some() {
-                open_settings(app.handle());
+            // Its value may name a pane: themes or setup.
+            if let Ok(pane) = std::env::var("PADDOCK_OPEN_SETTINGS") {
+                open_settings(app.handle(), Some(&pane));
             }
             Ok(())
         })
@@ -373,7 +512,11 @@ fn main() {
             unfollow,
             send_input,
             get_settings,
-            set_settings
+            set_settings,
+            setup_status,
+            install_skill,
+            restart_daemon,
+            show_settings
         ])
         .run(tauri::generate_context!())
         .expect("error while running Paddock");

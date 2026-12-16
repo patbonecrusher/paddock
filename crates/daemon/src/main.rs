@@ -308,7 +308,10 @@ fn handle_client(stream: UnixStream, daemon: Arc<Daemon>, id: u64) {
     let reply = |msg: ServerMsg| {
         let _ = tx.try_send(Out::Control(msg));
     };
-    reply(ServerMsg::Hello { protocol: PROTOCOL });
+    reply(ServerMsg::Hello {
+        protocol: PROTOCOL,
+        version: env!("CARGO_PKG_VERSION").into(),
+    });
 
     let mut reader = BufReader::new(in_stream);
     let mut current: Option<Arc<Session>> = None;

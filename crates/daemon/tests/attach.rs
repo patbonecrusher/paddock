@@ -90,7 +90,8 @@ while read line; do :; done
                     assert_eq!(
                         hello,
                         ServerMsg::Hello {
-                            protocol: paddock_proto::PROTOCOL
+                            protocol: paddock_proto::PROTOCOL,
+                            version: env!("CARGO_PKG_VERSION").into(),
                         }
                     );
                     return s;
