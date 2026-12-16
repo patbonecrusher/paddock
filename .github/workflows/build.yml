@@ -11,28 +11,9 @@ permissions:
   contents: write
 
 jobs:
-  macos:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: app/package-lock.json
-      - name: Test the protocol and the daemon
-        run: cargo test -p paddock-proto -p paddock-daemon
-      # Unsigned: the released macOS app is signed and notarized by
-      # Tools/release.sh, which needs the Developer ID certificate.
-      - name: Build the app
-        run: ./build.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Paddock-macos-arm64-unsigned
-          path: build/Paddock-*.zip
-
+  # macOS is not built here: the hosted macOS runners are often unavailable,
+  # and the released app is built, signed and notarized by Tools/release.sh
+  # on a Mac with the Developer ID certificate.
   linux:
     runs-on: ubuntu-22.04
     steps:
