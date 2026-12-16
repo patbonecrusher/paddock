@@ -95,12 +95,37 @@ for (const button of kinds) {
   });
 }
 
+function pick(id: string) {
+  current = { ...current, theme: id };
+  applyTheme(id);
+  void saveSettings(current);
+}
 gallery.addEventListener("change", (event) => {
   const picked = event.target as HTMLInputElement;
-  if (!picked.checked) return;
-  current = { ...current, theme: picked.value };
-  applyTheme(current.theme);
-  void saveSettings(current);
+  if (picked.checked) pick(picked.value);
+});
+
+/** Cards per row of the gallery. */
+const COLUMNS = 3;
+// The arrow keys walk the themes, wherever the focus is, instead of scrolling the list.
+window.addEventListener("keydown", (event) => {
+  if (document.getElementById("themes")!.hidden || event.metaKey || event.ctrlKey || event.altKey) return;
+  const sideways = event.key === "ArrowLeft" || event.key === "ArrowRight";
+  if (!sideways && event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+  // In the search field, left and right still move the caret.
+  if (sideways && document.activeElement === filter) return;
+  event.preventDefault();
+  const shown = [...cards.values()].filter((entry) => !entry.card.hidden);
+  if (shown.length === 0) return;
+  const at = shown.findIndex((entry) => entry.radio.checked);
+  const step = (sideways ? 1 : COLUMNS) * (event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1);
+  // With the theme in use filtered out, start from the first one shown.
+  const to = at < 0 ? 0 : at + step;
+  if (to < 0 || to >= shown.length) return;
+  const next = shown[to];
+  next.radio.checked = true;
+  next.card.scrollIntoView({ block: "nearest" });
+  pick(next.radio.value);
 });
 
 /** Marks the theme in use, bringing its card into view when the pane first shows it. */
