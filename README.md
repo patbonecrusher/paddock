@@ -50,7 +50,9 @@ place of ⌘, and Ctrl+Shift+Alt+D splits down.
 
 ## Setting up Claude Code
 
-Two optional pieces make Paddock more useful. Both ship inside the app.
+Two optional pieces make Paddock more useful. Both ship inside the app, and Settings > Setup installs either with
+one click (for the hook it adds the four entries below to `~/.claude/settings.json`, keeping a copy of the file as
+`settings.json.paddock-backup`). The steps by hand:
 
 **The hook** tells Paddock when Claude Code is blocked on a permission request or a question. Without it,
 sessions still show busy and idle, but not "asking". Copy it somewhere on your disk:
@@ -86,7 +88,7 @@ cp /Applications/Paddock.app/Contents/Resources/skills/paddock-workers/SKILL.md 
 
 Then, in a session inside a repository, ask Claude to "use workers" or to "start a worker on ticket PROJ-123".
 
-A note in the status bar says when the skill is missing or differs from the one in the app, and when the background
+A note in the status bar says when the skill or the hook is missing or differs from the one in the app, and when the background
 service is older than the app needs. The service keeps running the version it was started with, across app updates;
 Settings > Setup has a Restart button for it. Restarting ends the programs running in the terminals; the sessions
 come back in their folders with their scrollback, and Claude Code conversations resume.

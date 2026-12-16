@@ -1476,6 +1476,7 @@ void watch();
 interface Setup {
   daemon_stale: boolean;
   skill: "current" | "outdated" | "missing";
+  hook: "current" | "outdated" | "missing";
 }
 
 const setupNote = document.getElementById("setup-note") as HTMLButtonElement;
@@ -1486,6 +1487,8 @@ async function checkSetup() {
   const notes: string[] = [];
   if (setup?.skill === "missing") notes.push("Workers skill not installed");
   if (setup?.skill === "outdated") notes.push("Workers skill differs from this app's");
+  if (setup?.hook === "missing") notes.push("Hook not set up");
+  if (setup?.hook === "outdated") notes.push("Hook differs from this app's");
   if (setup?.daemon_stale) notes.push("Background service needs a restart");
   setupNote.hidden = notes.length === 0;
   setupNote.textContent = notes.length > 1 ? `${notes.length} setup items` : (notes[0] ?? "");

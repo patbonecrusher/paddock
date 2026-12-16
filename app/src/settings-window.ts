@@ -162,7 +162,7 @@ interface Setup {
   daemon_stale: boolean;
   skill: "current" | "outdated" | "missing";
   skill_path: string;
-  hook: boolean;
+  hook: "current" | "outdated" | "missing";
 }
 
 const el = (id: string) => document.getElementById(id)!;
@@ -182,7 +182,10 @@ async function showSetup() {
   el("skill-install").hidden = setup.skill === "current";
   el("skill-install").textContent = setup.skill === "missing" ? "Install" : "Update";
   el("skill-path").textContent = setup.skill_path.replace(/^\/(Users|home)\/[^/]+/, "~");
-  state("hook-state", setup.hook ? "Set up" : "Not set up", setup.hook);
+  const hook = { current: "Set up", outdated: "Differs from the one in this app", missing: "Not set up" };
+  state("hook-state", hook[setup.hook], setup.hook === "current");
+  el("hook-install").hidden = setup.hook === "current";
+  el("hook-install").textContent = setup.hook === "missing" ? "Install" : "Update";
   const version =
     setup.daemon === null ? "Not running" : setup.daemon === "" ? `Older than 0.1.11` : setup.daemon;
   const same = setup.daemon === setup.app;
@@ -197,6 +200,10 @@ async function showSetup() {
 el("skill-install").addEventListener("click", () => {
   setupError(null);
   invoke("install_skill").catch(setupError);
+});
+el("hook-install").addEventListener("click", () => {
+  setupError(null);
+  invoke("install_hook").catch(setupError);
 });
 function askRestart(asking: boolean) {
   el("restart").hidden = asking;

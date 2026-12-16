@@ -3,6 +3,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod hook;
+
 use paddock_proto::{
     ClientMsg, Frame, PROTOCOL, ServerMsg, home_dir, read_frame, socket_path, write_control,
     write_data,
@@ -334,8 +336,81 @@ struct SetupStatus {
     /// `current`, `outdated` (differs from the one shipped here) or `missing`.
     skill: &'static str,
     skill_path: String,
-    /// Whether Claude Code's settings mention the hook.
-    hook: bool,
+    /// `current`, `outdated` (the script differs from the one shipped here or
+    /// is gone) or `missing` (Claude Code does not run it on every event).
+    hook: &'static str,
+}
+
+const HOOK: &str = "hooks/paddock-hook";
+
+fn user_home() -> PathBuf {
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+}
+
+fn bundled_hook(app: &AppHandle) -> Result<Vec<u8>, String> {
+    let dir = app.path().resource_dir().map_err(|e| e.to_string())?;
+    fs::read(dir.join(HOOK)).map_err(|e| format!("the hook is missing from this app: {e}"))
+}
+
+/// Claude Code's settings: an empty object when there is no file yet.
+fn claude_settings() -> Result<serde_json::Value, String> {
+    let path = claude_dir().join("settings.json");
+    match fs::read_to_string(&path) {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| format!("cannot read {}: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::json!({})),
+        Err(e) => Err(format!("cannot read {}: {e}", path.display())),
+    }
+}
+
+fn hook_status(app: &AppHandle) -> &'static str {
+    let Ok(settings) = claude_settings() else {
+        return "missing";
+    };
+    if !hook::missing(&settings).is_empty() {
+        return "missing";
+    }
+    let shipped = bundled_hook(app).ok();
+    let stale = hook::scripts(&settings, &user_home())
+        .iter()
+        .any(|script| fs::read(script).ok() != shipped);
+    if stale && shipped.is_some() { "outdated" } else { "current" }
+}
+
+fn write_script(path: &std::path::Path, script: &[u8]) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    fs::write(path, script).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())
+}
+
+/// Sets up the hook: brings the scripts Claude Code already runs up to date,
+/// and registers the hook for the events that lack it. The settings file is
+/// copied to `settings.json.paddock-backup` before it is changed.
+#[tauri::command(async)]
+fn install_hook(app: AppHandle) -> Result<(), String> {
+    let shipped = bundled_hook(&app)?;
+    let mut settings = claude_settings()?;
+    for script in hook::scripts(&settings, &user_home()) {
+        if fs::read(&script).ok().as_ref() != Some(&shipped) {
+            write_script(&script, &shipped)?;
+        }
+    }
+    if !hook::missing(&settings).is_empty() {
+        let script = home_dir().join("bin").join("paddock-hook");
+        write_script(&script, &shipped)?;
+        hook::register(&mut settings, &hook::command_for(&script, &user_home()))?;
+        let path = claude_dir().join("settings.json");
+        if path.exists() {
+            fs::copy(&path, path.with_file_name("settings.json.paddock-backup")).map_err(|e| e.to_string())?;
+        } else {
+            fs::create_dir_all(claude_dir()).map_err(|e| e.to_string())?;
+        }
+        let mut text = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
+        text.push('\n');
+        // Written in place, so a settings file that is a link stays one.
+        fs::write(&path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    }
+    app.emit("setup", ()).map_err(|e| e.to_string())
 }
 
 fn release(version: &str) -> Vec<u32> {
@@ -361,9 +436,7 @@ fn setup_status(app: AppHandle) -> SetupStatus {
         (Ok(have), Ok(shipped)) if have != shipped => "outdated",
         _ => "current",
     };
-    let hook = fs::read_to_string(claude_dir().join("settings.json"))
-        .map(|text| text.contains("paddock-hook"))
-        .unwrap_or(false);
+    let hook = hook_status(&app);
     let daemon = daemon_version();
     SetupStatus {
         app: env!("CARGO_PKG_VERSION").into(),
@@ -515,6 +588,7 @@ fn main() {
             set_settings,
             setup_status,
             install_skill,
+            install_hook,
             restart_daemon,
             show_settings
         ])

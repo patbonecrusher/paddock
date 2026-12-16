@@ -2257,7 +2257,7 @@ dependencies = [
 
 [[package]]
 name = "paddock-app"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "libc",
  "paddock-proto",
@@ -2270,7 +2270,7 @@ dependencies = [
 
 [[package]]
 name = "paddock-daemon"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "libc",
  "paddock-proto",
@@ -2281,7 +2281,7 @@ dependencies = [
 
 [[package]]
 name = "paddock-proto"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "serde",
  "serde_json",
@@ -2818,6 +2818,8 @@ version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash",
+ "indexmap 2.15.0",
  "itoa",
  "memchr",
  "serde",
