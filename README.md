@@ -34,6 +34,8 @@ place of ⌘, and Ctrl+Shift+Alt+D splits down.
 - **Know who is waiting.** Rows turn blue when a session is asking you something and green when it has finished
   while you were elsewhere. A notification and a dock badge tell you when the window is in the background, and ⌘J
   jumps to the next session that is waiting.
+- **Links.** ⌘-click a web address in a terminal to open it in your browser, including links that programs mark
+  themselves (OSC 8).
 - **Themes.** Settings (⌘,) has a gallery of over 80 colour themes, each with a small preview; picking one recolours
   the whole window at once.
 

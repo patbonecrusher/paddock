@@ -8,6 +8,7 @@ import {
   sendNotification,
 } from "@tauri-apps/plugin-notification";
 import { FitAddon } from "@xterm/addon-fit";
+import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
@@ -112,6 +113,22 @@ let connected = false;
 /** Bumped on every watch so events from an older connection are ignored. */
 let watchGen = 0;
 let lastError = "";
+/** The link under the pointer, shown in the status bar. */
+let linkHint = "";
+
+/** Opens a link from a terminal in the browser. A plain click is left to selecting text. */
+function openLink(event: MouseEvent, uri: string) {
+  if (!(isMac ? event.metaKey : event.ctrlKey)) return;
+  invoke("open_url", { url: uri }).catch((err) => {
+    lastError = String(err);
+    renderStatus();
+  });
+}
+
+function hoverLink(uri: string) {
+  linkHint = uri ? `${isMac ? "⌘-click" : "Ctrl-click"} to open ${uri}` : "";
+  renderStatus();
+}
 /** Set when the daemon speaks another protocol version; nothing will work until it restarts. */
 let outdated = "";
 let home = "";
@@ -173,9 +190,17 @@ function createPane(id: string): Pane {
     scrollback: settings.scrollback,
     macOptionIsMeta: true,
     theme: theme.term,
+    // Links a program marks itself (OSC 8), e.g. a file name that leads to a web page.
+    linkHandler: {
+      activate: (event, uri) => openLink(event, uri),
+      hover: (_event, uri) => hoverLink(uri),
+      leave: () => hoverLink(""),
+    },
   });
   const fit = new FitAddon();
   term.loadAddon(fit);
+  // Web addresses in the output.
+  term.loadAddon(new WebLinksAddon(openLink, { hover: (_event, uri) => hoverLink(uri), leave: () => hoverLink("") }));
   term.open(el);
   try {
     const webgl = new WebglAddon();
@@ -1147,7 +1172,7 @@ function renderStatus() {
     text = outdated;
   } else if (connected && pane?.state === "attached") {
     state = "attached";
-    text = info ? `${info.id} · pid ${info.pid ?? "?"}` : "";
+    text = linkHint || (info ? `${info.id} · pid ${info.pid ?? "?"}` : "");
   } else if (connected && !pane) {
     state = "idle";
   }

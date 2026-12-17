@@ -505,6 +505,26 @@ fn restart_daemon(app: AppHandle) -> Result<(), String> {
     app.emit("setup", ()).map_err(|e| e.to_string())
 }
 
+/// Opens a link from a terminal in the system's browser or mail program.
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    let known = ["http://", "https://", "mailto:"].iter().any(|scheme| url.starts_with(scheme));
+    if !known || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(format!("not opening {url:?}: only web and mail links are opened"));
+    }
+    let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    Command::new(opener)
+        .arg(&url)
+        .stdin(Stdio::null())
+        .spawn()
+        .map(|mut child| {
+            thread::spawn(move || {
+                let _ = child.wait();
+            });
+        })
+        .map_err(|e| format!("cannot open {url}: {e}"))
+}
+
 /// Opens Settings, on `pane` when one is named.
 #[tauri::command]
 fn show_settings(app: AppHandle, pane: Option<String>) {
@@ -590,7 +610,8 @@ fn main() {
             install_skill,
             install_hook,
             restart_daemon,
-            show_settings
+            show_settings,
+            open_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running Paddock");
