@@ -22,7 +22,8 @@ place of ⌘, and Ctrl+Shift+Alt+D splits down.
 ## What it does
 
 - **Real terminals.** Each session is a full terminal (xterm.js) on its own PTY. Split any terminal to the right or
-  down as often as you like and drag the dividers.
+  down as often as you like and drag the dividers. A split that runs Claude Code gets its own line under the
+  session in the sidebar.
 - **Sessions that survive.** A background daemon owns the terminals, so closing the window loses nothing. After a
   reboot each session comes back in its directory with its scrollback, and a session that was running Claude Code
   resumes that conversation.

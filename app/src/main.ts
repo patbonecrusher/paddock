@@ -572,6 +572,9 @@ function markFocus(host: string, id: string) {
   for (const cell of views.get(host)?.querySelectorAll<HTMLElement>(".cell") ?? []) {
     cell.classList.toggle("focused", cell.dataset.id === id);
   }
+  // The sidebar marks which of the session's terminals has the focus.
+  const row = rows.get(host);
+  if (row) updateTerms(row);
   renderStatus();
 }
 
@@ -860,6 +863,13 @@ function dismiss(conversation: string, agents: AgentInfo[]) {
   render();
 }
 
+interface TermRow {
+  item: HTMLElement;
+  marker: HTMLElement;
+  title: HTMLElement;
+  sub: HTMLElement;
+}
+
 interface AgentRow {
   item: HTMLElement;
   dismiss: HTMLButtonElement;
@@ -883,6 +893,9 @@ interface Row {
   gauge: HTMLElement;
   gaugeFill: HTMLElement;
   close: HTMLButtonElement;
+  /** The session's extra terminals that run Claude Code, one line each. */
+  terms: HTMLElement;
+  termRows: Map<string, TermRow>;
   agents: HTMLElement;
   agentRows: Map<string, AgentRow>;
   folded: HTMLElement;
@@ -899,6 +912,7 @@ function createRow(info: SessionInfo): Row {
   const title = el("div", "title");
   const sub = el("div", "sub");
   const close = el("button", "close");
+  const terms = el("ul", "agents");
   const agents = el("ul", "agents");
   const folded = el("li", "folded");
   const clear = el("li", "clear");
@@ -908,12 +922,12 @@ function createRow(info: SessionInfo): Row {
   gauge.append(gaugeFill);
   text.append(title, sub, meta);
   head.append(marker, text, close, gauge);
-  item.append(head, agents);
+  item.append(head, terms, agents);
 
   close.type = "button";
   close.textContent = "×";
   close.title = "Close session";
-  const row: Row = { info, item, head, marker, title, sub, meta, gauge, gaugeFill, close, agents, agentRows: new Map(), folded, clear };
+  const row: Row = { info, item, head, marker, title, sub, meta, gauge, gaugeFill, close, terms, termRows: new Map(), agents, agentRows: new Map(), folded, clear };
   clear.addEventListener("click", () => {
     const claude = row.info.claude;
     if (claude) dismiss(claude.session_id, claude.agents);
@@ -941,6 +955,42 @@ function createRow(info: SessionInfo): Row {
     })();
   });
   return row;
+}
+
+/** Lists the Claude Code conversations running in a session's extra terminals:
+ *  without this, a split's Claude would be out of sight in the sidebar. */
+function updateTerms(row: Row) {
+  const host = row.info.id;
+  const extra = sessions.filter((x) => x.pane_of === host && x.claude);
+  for (const id of [...row.termRows.keys()]) {
+    if (!extra.some((x) => x.id === id)) row.termRows.delete(id);
+  }
+  const nodes = extra.map((x) => {
+    let entry = row.termRows.get(x.id);
+    if (!entry) {
+      const item = el("li", "agent term");
+      const marker = el("span", "dot");
+      const text = el("div", "text");
+      const title = el("div", "title");
+      const sub = el("div", "sub");
+      text.append(title, sub);
+      item.append(marker, text);
+      entry = { item, marker, title, sub };
+      row.termRows.set(x.id, entry);
+      item.addEventListener("click", () => activate(x.id));
+    }
+    const { title, sub, state } = describe(x);
+    const usage = modelLine(x.running && x.claude ? x.claude : {}).text;
+    entry.item.classList.toggle("selected", host === activeId && focusedPane(host) === x.id);
+    entry.item.dataset.attention =
+      attention(x)?.kind === "approval" ? "asking" : unread.has(x.id) ? "unread" : "";
+    entry.marker.dataset.state = state;
+    setText(entry.title, title);
+    setText(entry.sub, sub);
+    entry.item.title = [x.cwd, sub, usage, "A terminal in this session: click to go to it"].filter(Boolean).join("\n");
+    return entry.item;
+  });
+  arrange(row.terms, nodes);
 }
 
 function updateAgents(row: Row, conversation: string, all: AgentInfo[]) {
@@ -1153,6 +1203,7 @@ function render() {
     const width = `${((usage.fill ?? 0) * 100).toFixed(1)}%`;
     if (row.gaugeFill.style.width !== width) row.gaugeFill.style.width = width;
     row.gauge.title = usage.fill === null ? "" : `Context ${Math.round(usage.fill * 100)}% used`;
+    updateTerms(row);
     updateAgents(row, s.claude?.session_id ?? "", s.claude?.agents ?? []);
   }
   arrange(list, grouped(top));
