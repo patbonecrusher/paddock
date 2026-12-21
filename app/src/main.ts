@@ -326,6 +326,18 @@ function leaves(node: Layout): string[] {
   return "leaf" in node ? [node.leaf] : node.kids.flatMap(leaves);
 }
 
+/** Scales the sizes of a split's sides to average 1. They are flex weights,
+ *  and weights adding up to less than 1 leave part of the space unused: after
+ *  halving a side and closing its neighbours, the last terminal stopped short
+ *  of the window's edge. */
+function fill(sizes: number[]): number[] {
+  const clean = sizes.map((size) => (Number.isFinite(size) && size > 0 ? size : 1));
+  const total = clean.reduce((sum, size) => sum + size, 0);
+  // Left alone when already right: a view is rebuilt whenever its sizes change at all.
+  if (Math.abs(total - clean.length) < 1e-6) return clean;
+  return clean.map((size) => (size * clean.length) / total);
+}
+
 /** Drops terminals that no longer exist, folding away splits left with one side. */
 function prune(node: Layout, keep: Set<string>): Layout | null {
   if ("leaf" in node) return keep.has(node.leaf) ? node : null;
@@ -341,7 +353,7 @@ function prune(node: Layout, keep: Set<string>): Layout | null {
   if (kids.length === 0) return null;
   if (kids.length === 1) return kids[0];
   node.kids = kids;
-  node.sizes = sizes;
+  node.sizes = fill(sizes);
   return node;
 }
 
@@ -356,6 +368,7 @@ function place(node: Layout, target: string, id: string, dir: "row" | "col"): La
     node.sizes[at] = half;
     node.kids.splice(at + 1, 0, { leaf: id });
     node.sizes.splice(at + 1, 0, half);
+    node.sizes = fill(node.sizes);
   } else {
     node.kids = node.kids.map((kid) => place(kid, target, id, dir));
   }
