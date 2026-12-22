@@ -170,6 +170,27 @@ cd .. && cargo test        # protocol and daemon tests
 Layout: `crates/proto` (wire protocol), `crates/daemon` (the daemon and `paddock`), `app` (the Tauri app and its
 TypeScript interface), `hooks` and `skills` (the Claude Code pieces above).
 
+### Testing
+
+`cargo test` covers the protocol and the daemon. The interface has its own tests, in `app/tests/ui`:
+
+```sh
+cd app
+npx playwright install chromium   # once
+npm run test:ui                   # all of them, headless, in under a minute
+npx playwright test splits        # one file; add -g "words of a test's name" for one test
+```
+
+They load the real pages (`index.html` and `settings.html`, built by Vite) in headless Chromium and click and type
+in them. In place of Tauri there is a fake of the app process and the daemon, `app/tests/ui/fake/daemon.ts`, built on
+`@tauri-apps/api/mocks`: it answers the commands the pages invoke, sends the events they listen for, and records
+every call. No daemon is started and nothing under `~/.paddock` or `~/.claude` is read or written. A command the
+fake does not know fails the test that met it, so a new command needs an answer there.
+
+A test marked `test.fail` describes a known bug: it passes while the bug is there and fails once it is fixed, which
+is the moment to remove the mark. A failed test leaves a trace in `app/tests/ui/results`; `npx playwright show-trace`
+on it shows the page at every step.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
