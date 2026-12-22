@@ -6,3 +6,4 @@ app/src-tauri/gen/
 build/
 app/src-tauri/binaries/
 .release.env
+app/tests/ui/results/

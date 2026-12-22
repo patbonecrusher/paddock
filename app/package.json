@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "test:ui": "tsc -p tests/ui && playwright test"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
@@ -17,7 +18,9 @@
     "@xterm/xterm": "^6.0.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@tauri-apps/cli": "^2.13.1",
+    "@types/node": "^26.6.12",
     "typescript": "^7.0.2",
     "vite": "^8.4.2"
   }
