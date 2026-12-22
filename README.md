@@ -138,6 +138,8 @@ A coordinator can learn from what its workers got wrong, so the next worker star
 
 Nothing is retrained: lessons are instructions, and a wrong one stops applying as soon as you remove it.
 
+The full description is in [docs/lessons.md](docs/lessons.md).
+
 ## How it works
 
 ```
