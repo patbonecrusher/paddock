@@ -5,7 +5,9 @@
 
 mod agents;
 mod attention;
+mod handoff;
 mod probe;
+mod pty;
 mod scrollback;
 mod store;
 
@@ -13,13 +15,15 @@ use paddock_proto::{
     ClaudeInfo, ClientMsg, Frame, PROTOCOL, ServerMsg, SessionInfo, home_dir, read_frame,
     socket_path, write_control, write_data,
 };
-use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use pty::Pty;
 use scrollback::Scrollback;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{BufReader, ErrorKind, Read, Write};
 use std::net::Shutdown;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, RawFd};
+use std::os::unix::process::CommandExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -48,7 +52,7 @@ struct Peer {
 }
 
 struct State {
-    master: Box<dyn MasterPty + Send>,
+    pty: Pty,
     scrollback: Scrollback,
     clients: Vec<Peer>,
     exited: bool,
@@ -61,8 +65,9 @@ struct Session {
     state: Mutex<State>,
     /// Separate from `state`: a write can block when the child is not reading,
     /// and the output reader must still be able to take `state` meanwhile.
-    writer: Mutex<Box<dyn Write + Send>>,
-    killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    writer: Mutex<fs::File>,
+    /// Set once the process has been waited for: its id may then belong to another.
+    reaped: AtomicBool,
 }
 
 /// What the poller last saw in a running session. Not persisted.
@@ -101,6 +106,10 @@ struct Inner {
 struct Daemon {
     dir: PathBuf,
     inner: Mutex<Inner>,
+    /// The listening socket and the held lock file, to pass on to a daemon
+    /// that replaces this one in place.
+    listener: RawFd,
+    lock: RawFd,
 }
 
 impl Daemon {
@@ -205,26 +214,60 @@ extern "C" fn on_terminate(_: libc::c_int) {
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // Asked by a daemon about to hand over to us: could we take this?
+    if let [flag, file] = args.as_slice()
+        && flag == "--check-handoff"
+    {
+        std::process::exit(match handoff::read(Path::new(file)) {
+            Ok(_) => 0,
+            Err(e) => {
+                eprintln!("paddock-daemon: {e}");
+                1
+            }
+        });
+    }
+    // Started in place of a running daemon, with its terminals still open.
+    let adopted = match args.as_slice() {
+        [flag, file] if flag == "--adopt" => {
+            let read = handoff::read(Path::new(file));
+            let _ = fs::remove_file(file);
+            Some(read.expect("read the handoff that was checked"))
+        }
+        _ => None,
+    };
+
     let dir = home_dir();
     fs::create_dir_all(&dir).expect("create data directory");
     let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
 
-    // One daemon per data directory. The lock is released when we exit.
-    let lock = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(dir.join("daemon.lock"))
-        .expect("open lock file");
-    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        eprintln!("paddock-daemon: already running");
-        return;
-    }
-
     let sock = socket_path();
-    let _ = fs::remove_file(&sock);
-    let listener = UnixListener::bind(&sock).expect("bind socket");
-    let _ = fs::set_permissions(&sock, fs::Permissions::from_mode(0o600));
+    let (lock, listener) = match &adopted {
+        // Both came with us through `exec`: the lock is still held, and
+        // clients that connect meanwhile are waiting in the socket's queue.
+        Some(handoff) => {
+            let _ = pty::set_cloexec(handoff.lock, true);
+            let _ = pty::set_cloexec(handoff.listener, true);
+            (handoff.lock, unsafe { UnixListener::from_raw_fd(handoff.listener) })
+        }
+        None => {
+            // One daemon per data directory. The lock is released when we exit.
+            let lock = fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(dir.join("daemon.lock"))
+                .expect("open lock file");
+            if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+                eprintln!("paddock-daemon: already running");
+                return;
+            }
+            let _ = fs::remove_file(&sock);
+            let listener = UnixListener::bind(&sock).expect("bind socket");
+            let _ = fs::set_permissions(&sock, fs::Permissions::from_mode(0o600));
+            (lock.into_raw_fd(), listener)
+        }
+    };
     unsafe {
         libc::signal(libc::SIGHUP, libc::SIG_IGN);
         let handler = on_terminate as extern "C" fn(libc::c_int) as libc::sighandler_t;
@@ -234,11 +277,18 @@ fn main() {
 
     let store = Store::load(&dir);
     eprintln!(
-        "paddock-daemon: listening on {}, {} remembered session(s)",
+        "paddock-daemon {}: listening on {}, {} remembered session(s){}",
+        env!("CARGO_PKG_VERSION"),
         sock.display(),
-        store.records.len()
+        store.records.len(),
+        match &adopted {
+            Some(handoff) => format!(", taking over {} running", handoff.sessions.len()),
+            None => String::new(),
+        }
     );
     let daemon = Arc::new(Daemon {
+        listener: listener.as_raw_fd(),
+        lock,
         dir,
         inner: Mutex::new(Inner {
             store,
@@ -250,6 +300,10 @@ fn main() {
     });
 
     link_cli(&daemon.bin_dir());
+
+    for entry in adopted.iter().flat_map(|handoff| &handoff.sessions) {
+        adopt_session(&daemon, entry);
+    }
 
     // A first run starts with one session, so the UI never opens onto nothing.
     if daemon.inner.lock().unwrap().store.fresh {
@@ -347,7 +401,7 @@ fn handle_client(stream: UnixStream, daemon: Arc<Daemon>, id: u64) {
             }
             Ok(Some(Frame::Control(ClientMsg::Resize { cols, rows }))) => {
                 if let Some(s) = &current {
-                    let _ = s.state.lock().unwrap().master.resize(size(cols, rows));
+                    s.state.lock().unwrap().pty.resize(cols, rows);
                 }
             }
             Ok(Some(Frame::Control(ClientMsg::Detach))) => detach(current.take(), id),
@@ -386,6 +440,12 @@ fn handle_client(stream: UnixStream, daemon: Arc<Daemon>, id: u64) {
             }
             Ok(Some(Frame::Control(ClientMsg::Status { session }))) => {
                 reply(worker_state(&daemon, &session));
+            }
+            Ok(Some(Frame::Control(ClientMsg::Upgrade { daemon: binary }))) => {
+                // Returns only if it did not happen.
+                let message = upgrade(&daemon, &binary);
+                eprintln!("paddock-daemon: not replaced by {binary}: {message}");
+                reply(ServerMsg::Error { message });
             }
             Ok(Some(Frame::Data(bytes))) => {
                 if let Some(s) = &current {
@@ -626,7 +686,7 @@ fn attach(
             continue;
         }
         if !started {
-            let _ = st.master.resize(size(cols, rows));
+            st.pty.resize(cols, rows);
         }
         // Queued under the state lock so the replay lands before any live output.
         let _ = peer.tx.try_send(Out::Control(ServerMsg::Attached {
@@ -655,7 +715,7 @@ fn close(daemon: &Daemon, id: &str) {
     let live = daemon.inner.lock().unwrap().live.get(id).cloned();
     match live {
         Some(session) => {
-            let _ = session.killer.lock().unwrap().kill();
+            kill(&session);
             retire(daemon, &session, None);
         }
         None => {
@@ -777,37 +837,63 @@ fn spawn_session(
     let path = std::env::var("PATH").unwrap_or_default();
     cmd.env("PATH", format!("{}:{path}", bin.display()));
 
-    let mut child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
+    let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
     drop(pair.slave);
-    let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
-    let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+    let pid = child.process_id().ok_or("the shell has no process id")?;
+    // From here the terminal is ours as a plain descriptor and the shell as a
+    // plain process id: both can be handed to a daemon that replaces this one.
+    let pty = pair
+        .master
+        .as_raw_fd()
+        .ok_or_else(|| "the terminal has no descriptor".to_string())
+        .and_then(|fd| Pty::copy_of(fd).map_err(|e| e.to_string()))?;
+    drop(pair.master);
+    drop(child);
 
-    let session = Arc::new(Session {
-        id: record.id.clone(),
-        pid: child.process_id(),
-        state: Mutex::new(State {
-            master: pair.master,
-            scrollback: Scrollback::open(&daemon.scrollback_path(&record.id)),
-            clients: Vec::new(),
-            exited: false,
-        }),
-        writer: Mutex::new(writer),
-        killer: Mutex::new(child.clone_killer()),
-    });
+    let scrollback = Scrollback::open(&daemon.scrollback_path(&record.id));
+    let session = run_session(daemon, &record.id, pty, pid, scrollback)?;
     eprintln!(
-        "paddock-daemon: session {} started, pid {:?}{}",
+        "paddock-daemon: session {} started, pid {pid}{}",
         record.id,
-        session.pid,
         resume
             .map(|id| format!(", resuming claude {id}"))
             .unwrap_or_default()
     );
+    Ok(session)
+}
+
+/// Starts relaying a terminal whose process `pid` is our child, until it ends.
+fn run_session(
+    daemon: &Arc<Daemon>,
+    id: &str,
+    pty: Pty,
+    pid: u32,
+    scrollback: Scrollback,
+) -> Result<Arc<Session>, String> {
+    let mut reader = pty.file().map_err(|e| e.to_string())?;
+    let writer = pty.file().map_err(|e| e.to_string())?;
+    let session = Arc::new(Session {
+        id: id.to_string(),
+        pid: Some(pid),
+        state: Mutex::new(State {
+            pty,
+            scrollback,
+            clients: Vec::new(),
+            exited: false,
+        }),
+        writer: Mutex::new(writer),
+        reaped: AtomicBool::new(false),
+    });
 
     let s = session.clone();
     let daemon = daemon.clone();
     thread::spawn(move || {
         let mut buf = vec![0u8; 64 * 1024];
         loop {
+            // Nothing is read before the lock is held: a daemon taking over
+            // holds it for good, and must not find output read but not kept.
+            pty::wait_readable(reader.as_raw_fd());
+            let mut st = s.state.lock().unwrap();
             let n = match reader.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => n,
@@ -815,7 +901,6 @@ fn spawn_session(
                 Err(_) => break,
             };
             let chunk: Arc<[u8]> = Arc::from(&buf[..n]);
-            let mut st = s.state.lock().unwrap();
             st.scrollback.push(&buf[..n]);
             st.clients.retain(|c| {
                 let ok = c.tx.try_send(Out::Data(chunk.clone())).is_ok();
@@ -827,12 +912,132 @@ fn spawn_session(
             });
         }
 
-        let code = child.wait().ok().map(|status| status.exit_code());
+        let code = pty::wait(pid);
+        s.reaped.store(true, Ordering::SeqCst);
         eprintln!("paddock-daemon: session {} exited, code {code:?}", s.id);
         retire(&daemon, &s, code);
     });
 
     Ok(session)
+}
+
+/// Hangs up on a session's process, and ends it by force if that is ignored.
+fn kill(session: &Arc<Session>) {
+    let Some(pid) = session.pid else { return };
+    if session.reaped.load(Ordering::SeqCst) {
+        return;
+    }
+    pty::signal(pid, libc::SIGHUP);
+    let session = session.clone();
+    thread::spawn(move || {
+        for _ in 0..5 {
+            thread::sleep(Duration::from_millis(50));
+            if session.reaped.load(Ordering::SeqCst) {
+                return;
+            }
+        }
+        pty::signal(pid, libc::SIGKILL);
+    });
+}
+
+/// Takes over a terminal the daemon before us left open, its process still running.
+fn adopt_session(daemon: &Arc<Daemon>, entry: &handoff::Entry) {
+    // Ours either way, so that it is closed if nothing comes of it.
+    let pty = match unsafe { Pty::adopt(entry.fd) } {
+        Ok(pty) => pty,
+        Err(e) => {
+            eprintln!("paddock-daemon: session {} not taken over: {e}", entry.id);
+            return;
+        }
+    };
+    let mut inner = daemon.inner.lock().unwrap();
+    if inner.store.get(&entry.id).is_none() {
+        eprintln!("paddock-daemon: session {} is not remembered; letting it go", entry.id);
+        return;
+    }
+    let scrollback = Scrollback::adopt(&daemon.scrollback_path(&entry.id));
+    match run_session(daemon, &entry.id, pty, entry.pid, scrollback) {
+        Ok(session) => {
+            eprintln!("paddock-daemon: session {} taken over, pid {}", entry.id, entry.pid);
+            inner.live.insert(entry.id.clone(), session);
+            // The rest of what was known about it is found again by the next poll.
+            let runtime = Runtime {
+                seen_claude: entry.seen_claude,
+                ..Runtime::default()
+            };
+            inner.runtime.insert(entry.id.clone(), runtime);
+        }
+        Err(e) => eprintln!("paddock-daemon: session {} not taken over: {e}", entry.id),
+    }
+}
+
+/// Replaces this daemon with the binary at `binary`, in the same process:
+/// the terminals stay open and the shells stay our children, so nothing
+/// running in them notices. Returns only on failure, with everything as it was.
+fn upgrade(daemon: &Daemon, binary: &str) -> String {
+    // Held to the end: no session starts, stops or changes while we pack up.
+    let inner = daemon.inner.lock().unwrap();
+    let sessions: Vec<Arc<Session>> = inner.live.values().cloned().collect();
+    // With these held, no output is being read: what the terminals say from
+    // now on waits in them for the new daemon.
+    let mut states: Vec<_> = sessions.iter().map(|s| s.state.lock().unwrap()).collect();
+
+    let mut entries = Vec::new();
+    for (session, state) in sessions.iter().zip(states.iter_mut()) {
+        let Some(pid) = session.pid.filter(|_| !state.exited) else {
+            continue;
+        };
+        state.scrollback.settle();
+        entries.push(handoff::Entry {
+            id: session.id.clone(),
+            fd: state.pty.raw(),
+            pid,
+            seen_claude: inner.runtime.get(&session.id).is_some_and(|r| r.seen_claude),
+        });
+    }
+    let file = daemon.dir.join("handoff.json");
+    let handoff = handoff::Handoff {
+        version: handoff::VERSION,
+        listener: daemon.listener,
+        lock: daemon.lock,
+        sessions: entries,
+    };
+    if let Err(e) = handoff::write(&file, &handoff) {
+        return e;
+    }
+    let give_up = |why: String| {
+        let _ = fs::remove_file(&file);
+        why
+    };
+
+    // Past `exec` there is no way back, so ask the new binary first.
+    let checked = std::process::Command::new(binary)
+        .arg("--check-handoff")
+        .arg(&file)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .status();
+    match checked {
+        Ok(status) if status.success() => {}
+        Ok(_) => return give_up(format!("{binary} cannot take over from this daemon")),
+        Err(e) => return give_up(format!("cannot run {binary}: {e}")),
+    }
+
+    let kept: Vec<RawFd> = handoff
+        .sessions
+        .iter()
+        .map(|entry| entry.fd)
+        .chain([daemon.listener, daemon.lock])
+        .collect();
+    for &fd in &kept {
+        let _ = pty::set_cloexec(fd, false);
+    }
+    eprintln!("paddock-daemon: handing {} session(s) to {binary}", handoff.sessions.len());
+    let failed = std::process::Command::new(binary).arg("--adopt").arg(&file).exec();
+    for &fd in &kept {
+        let _ = pty::set_cloexec(fd, true);
+    }
+    give_up(format!("cannot start {binary}: {failed}"))
 }
 
 /// Refreshes each running session's directory, foreground program and Claude
@@ -852,7 +1057,7 @@ fn poll(daemon: &Daemon, watcher: &mut agents::Watcher) {
         let Some(pid) = session.pid.map(|p| p as i32) else {
             continue;
         };
-        let foreground = session.state.lock().unwrap().master.process_group_leader();
+        let foreground = session.state.lock().unwrap().pty.foreground();
         // Looked up even when the shell leads the foreground group: a resumed
         // Claude Code may run without job control.
         let mut report = (None, false);

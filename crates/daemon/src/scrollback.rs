@@ -200,6 +200,29 @@ impl Scrollback {
         sb
     }
 
+    /// Takes up the history of a process that is still running, as the
+    /// daemon before us left it with `settle`: no marker, nothing undone.
+    pub fn adopt(path: &Path) -> Scrollback {
+        let mut sb = Scrollback {
+            buf: VecDeque::new(),
+            modes: Modes::default(),
+            path: path.to_path_buf(),
+            file: None,
+            file_len: 0,
+        };
+        // The file starts with the modes then in force, so they are replayed
+        // as part of it, and reach the tracker when that part is trimmed off.
+        sb.buf.extend(fs::read(path).unwrap_or_default());
+        sb.trim();
+        sb.rewrite();
+        sb
+    }
+
+    /// Makes the file say exactly what a new terminal would be shown.
+    pub fn settle(&mut self) {
+        self.rewrite();
+    }
+
     pub fn push(&mut self, bytes: &[u8]) {
         self.buf.extend(bytes);
         self.trim();
@@ -280,6 +303,31 @@ mod tests {
         let mut m = Modes::default();
         bytes.iter().for_each(|&b| m.feed(b));
         m
+    }
+
+    #[test]
+    fn a_settled_history_is_adopted_as_it_was() {
+        let path = std::env::temp_dir().join(format!("paddock-adopt-{}.log", std::process::id()));
+        let _ = fs::remove_file(&path);
+        let mut old = Scrollback::open(&path);
+        old.push(b"\x1b[?2004hprompt$ ");
+        // Enough to push the mode off the front of the buffer.
+        old.push(&vec![b'x'; CAP + 10]);
+        old.push(b"tail");
+        let shown = old.replay();
+        assert!(shown.starts_with(b"\x1b[?2004h"));
+        old.settle();
+
+        let mut new = Scrollback::adopt(&path);
+        assert_eq!(new.replay(), shown);
+        assert!(!String::from_utf8_lossy(&new.replay()).contains("restored"));
+        // And it goes on from there, on disk too.
+        new.push(b" more");
+        drop(new);
+        let again = Scrollback::adopt(&path);
+        assert!(again.replay().ends_with(b"tail more"));
+        assert!(again.replay().starts_with(b"\x1b[?2004h"));
+        let _ = fs::remove_file(&path);
     }
 
     #[test]

@@ -73,6 +73,13 @@ pub enum ClientMsg {
     Status {
         session: String,
     },
+    /// Replace the daemon in place with the binary at `daemon`, keeping every
+    /// terminal open. On success the connection simply closes; the new daemon
+    /// is listening on the same socket. An `Error` reply means nothing changed.
+    /// Understood by daemons from 0.1.17, whatever their protocol number.
+    Upgrade {
+        daemon: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

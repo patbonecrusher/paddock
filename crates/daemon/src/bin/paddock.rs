@@ -80,6 +80,18 @@ fn connect() -> Result<UnixStream, String> {
     }
 }
 
+/// Connects again after the daemon went away, giving a new one time to come up.
+fn reconnect() -> Result<UnixStream, String> {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        match connect() {
+            Ok(stream) => return Ok(stream),
+            Err(e) if Instant::now() >= deadline => return Err(e),
+            Err(_) => std::thread::sleep(Duration::from_millis(200)),
+        }
+    }
+}
+
 fn next(stream: &mut UnixStream) -> Result<ServerMsg, String> {
     loop {
         match read_frame::<_, ServerMsg>(stream).map_err(|e| e.to_string())? {
@@ -418,7 +430,14 @@ fn run(args: &[String]) -> Result<i32, String> {
             loop {
                 let mut still = Vec::new();
                 for id in pending {
-                    let (state, report, _) = status(&mut stream, &id)?;
+                    let (state, report, _) = match status(&mut stream, &id) {
+                        Ok(seen) => seen,
+                        // The daemon may be being replaced by a newer one; it is back within moments.
+                        Err(_) => {
+                            stream = reconnect()?;
+                            status(&mut stream, &id)?
+                        }
+                    };
                     if matches!(state.as_str(), "done" | "exited" | "stopped" | "gone") {
                         print_worker(&id, &state, report.as_deref(), None);
                     } else {

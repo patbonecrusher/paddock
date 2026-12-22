@@ -219,7 +219,57 @@ fn with_session(
     f(stream).map_err(|e| e.to_string())
 }
 
+/// The first release whose daemon can be replaced in place by a newer one.
+const HANDOFF_FROM: &str = "0.1.17";
+/// Whether the daemon on the socket has been looked at since this app started.
+static DAEMON_CHECKED: Mutex<bool> = Mutex::new(false);
+
+/// If an older daemon is running, has it replace itself with ours, keeping
+/// every terminal open. Done once, before this app's first connection; a
+/// daemon too old for that, or one that refuses, is left as it is.
+fn refresh_daemon() {
+    // Held throughout, so connections made meanwhile wait for the outcome.
+    let mut checked = DAEMON_CHECKED.lock().unwrap();
+    if *checked {
+        return;
+    }
+    *checked = true;
+    let ours = env!("CARGO_PKG_VERSION");
+    let Some(theirs) = daemon_version() else { return };
+    if release(&theirs) < release(HANDOFF_FROM) || release(&theirs) >= release(ours) {
+        return;
+    }
+    let (Ok(binary), Ok(mut stream)) = (daemon_path(), UnixStream::connect(socket_path())) else {
+        return;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+    let msg = ClientMsg::Upgrade {
+        daemon: binary.display().to_string(),
+    };
+    if write_control(&mut stream, &msg).is_err() {
+        return;
+    }
+    // It answers only to refuse; otherwise the connection closes as it goes.
+    let mut reader = BufReader::new(stream);
+    loop {
+        match read_frame::<_, ServerMsg>(&mut reader) {
+            Ok(Some(Frame::Control(ServerMsg::Error { message }))) => {
+                eprintln!("paddock: daemon {theirs} was not replaced: {message}");
+                return;
+            }
+            Ok(Some(_)) => {}
+            Ok(None) | Err(_) => break,
+        }
+    }
+    // The new one answers on the same socket once it has taken over.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while daemon_version().as_deref() != Some(ours) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
 fn connect_or_spawn() -> Result<UnixStream, String> {
+    refresh_daemon();
     let sock = socket_path();
     if let Ok(stream) = UnixStream::connect(&sock) {
         return Ok(stream);

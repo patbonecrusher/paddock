@@ -780,3 +780,81 @@ fn a_trust_question_shows_as_waiting_for_the_user() {
     write_data(&mut term, b"\x04").unwrap();
     sessions_until(&mut watch, |s| s.iter().any(|x| x.id == id && x.asking.is_none()));
 }
+
+#[test]
+fn a_daemon_is_replaced_in_place_without_ending_its_sessions() {
+    let env = Env::new("upgrade");
+    let mut watch = env.connect();
+    write_control(&mut watch, &ClientMsg::Watch).unwrap();
+    let id = create(&mut watch, env.work());
+    let idle = create(&mut watch, env.work());
+
+    let mut term = env.connect();
+    let (pid, _) = attach(&mut term, &id);
+    write_data(&mut term, b"KEPT=before-$((1+1)); echo shown-$((40+2))\n").unwrap();
+    read_until(&mut term, "shown-42");
+    // A second running session that nobody is looking at.
+    let mut other = env.connect();
+    let (idle_pid, _) = attach(&mut other, &idle);
+    drop(other);
+
+    // A binary that cannot take over is refused, and nothing changes.
+    let mut control = env.connect();
+    let upgrade = |daemon: &str| ClientMsg::Upgrade {
+        daemon: daemon.into(),
+    };
+    write_control(&mut control, &upgrade("false")).unwrap();
+    match next_control(&mut control) {
+        ServerMsg::Error { message } => assert!(message.contains("cannot take over"), "{message}"),
+        other => panic!("expected Error, got {other:?}"),
+    }
+    assert!(!env.work().join("handoff.json").exists());
+    write_data(&mut term, b"echo still-$((1+2))\n").unwrap();
+    read_until(&mut term, "still-3");
+
+    // Something that speaks up while the daemon is being replaced.
+    write_data(&mut term, b"(sleep 1; echo late-$((5+5))) &\n").unwrap();
+    write_control(&mut control, &upgrade(env!("CARGO_BIN_EXE_paddock-daemon"))).unwrap();
+    // Every connection is closed by the old daemon going away.
+    while let Ok(Some(_)) = read_frame::<_, ServerMsg>(&mut control) {}
+    while let Ok(Some(_)) = read_frame::<_, ServerMsg>(&mut term) {}
+
+    // The new one is on the same socket, with the same processes.
+    let mut term = env.connect();
+    let (pid_again, started) = attach(&mut term, &id);
+    assert!(!started, "the shell must not have been started again");
+    assert_eq!(pid, pid_again);
+    let seen = read_until(&mut term, "late-10");
+    assert!(seen.contains("shown-42"), "{seen}");
+    assert!(!seen.contains("restored"), "{seen}");
+    write_data(&mut term, b"echo $KEPT\n").unwrap();
+    read_until(&mut term, "before-2");
+    assert!(!env.work().join("handoff.json").exists());
+
+    let mut other = env.connect();
+    let (idle_again, started) = attach(&mut other, &idle);
+    assert!(!started);
+    assert_eq!(idle_pid, idle_again);
+
+    // The shell is still the daemon's own child: its exit code is known.
+    write_data(&mut term, b"exit 7\n").unwrap();
+    loop {
+        match read_frame::<_, ServerMsg>(&mut term).unwrap() {
+            Some(Frame::Control(ServerMsg::Exited { code, .. })) => {
+                assert_eq!(code, Some(7));
+                break;
+            }
+            Some(_) => {}
+            None => panic!("connection closed before the exit was reported"),
+        }
+    }
+
+    // And it can be replaced again.
+    let mut control = env.connect();
+    write_control(&mut control, &upgrade(env!("CARGO_BIN_EXE_paddock-daemon"))).unwrap();
+    while let Ok(Some(_)) = read_frame::<_, ServerMsg>(&mut control) {}
+    let mut other = env.connect();
+    let (idle_third, started) = attach(&mut other, &idle);
+    assert!(!started);
+    assert_eq!(idle_pid, idle_third);
+}

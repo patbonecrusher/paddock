@@ -92,9 +92,13 @@ cp /Applications/Paddock.app/Contents/Resources/skills/paddock-workers/SKILL.md 
 Then, in a session inside a repository, ask Claude to "use workers" or to "start a worker on ticket PROJ-123".
 
 A note in the status bar says when the skill or the hook is missing or differs from the one in the app, and when the background
-service is older than the app needs. The service keeps running the version it was started with, across app updates;
-Settings > Setup has a Restart button for it. Restarting ends the programs running in the terminals; the sessions
-come back in their folders with their scrollback, and Claude Code conversations resume.
+service is older than the app needs.
+
+**Updates keep your terminals.** When a newer app starts and finds an older background service, the service replaces
+itself with the new version in place: shells, Claude Code and everything else in the terminals keep running, and the
+windows reconnect. This works from a service of 0.1.17 on; an older one keeps running its own version until it is
+restarted once. Settings > Setup has a Restart button for that. Restarting ends the programs running in the terminals;
+the sessions come back in their folders with their scrollback, and Claude Code conversations resume.
 
 ## The `paddock` command
 
@@ -149,6 +153,13 @@ paddock ────────────┼── unix socket ── paddock
 
 The daemon is started by the app on first launch and keeps running when the window closes. It stores its state in
 `~/.paddock/` (sessions, scrollback, hook events, log). Set `PADDOCK_HOME` to use another directory.
+
+A daemon is replaced by a newer one without closing a terminal. Asked to (`Upgrade` in the protocol), it stops reading
+terminal output, writes which open file descriptor is which to `handoff.json`, asks the new binary whether it can read
+that (`--check-handoff`), and then `exec`s it in the same process (`--adopt`). The terminals' descriptors, the
+listening socket and the lock stay open across the `exec`, and the shells stay children of the same process, so their
+exit codes are still seen. Output produced meanwhile waits in the terminals. If the new binary refuses or cannot be
+run, the old daemon carries on unchanged.
 
 To learn about Claude Code sessions and subagents the daemon reads files Claude Code writes under `~/.claude`
 (`sessions/`, and the transcripts in `projects/`). These are not a documented interface, so a Claude Code update
