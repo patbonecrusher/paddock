@@ -82,6 +82,8 @@ export interface Seed {
   scrollback?: Record<string, string>;
   /** Transcripts of subagents, by agent id. */
   feeds?: Record<string, FeedEntry[]>;
+  /** Lessons for workers, by repository folder. */
+  lessons?: Record<string, string[]>;
   /** `localStorage` as an earlier run of the app left it. */
   storage?: Record<string, string>;
   /** The pane the Settings window is opened on, as the app process passes it. */

@@ -44,6 +44,8 @@ const state: State = kept
       next: 1,
     };
 
+const lessons: Record<string, string[]> = structuredClone(seed.lessons ?? {});
+
 function keep() {
   sessionStorage.setItem(STATE_KEY, JSON.stringify(state));
 }
@@ -196,6 +198,10 @@ const commands: Record<string, (args: Record<string, unknown>) => unknown> = {
   },
   show_settings() {},
   open_url() {},
+  lessons_read: (args) => structuredClone(lessons[args.project as string] ?? []),
+  lessons_write(args) {
+    lessons[args.project as string] = args.lessons as string[];
+  },
   // What the Tauri API itself asks for on the app's behalf.
   "plugin:path|resolve_directory": () => home,
   "plugin:window|set_badge_count": () => null,

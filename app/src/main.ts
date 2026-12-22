@@ -113,16 +113,26 @@ let connected = false;
 /** Bumped on every watch so events from an older connection are ignored. */
 let watchGen = 0;
 let lastError = "";
+/** Why something the user just asked for failed. Shown for a while, even over a working terminal. */
+let complaint = "";
+let complaintTimer = 0;
+
+function complain(err: unknown) {
+  complaint = String(err);
+  window.clearTimeout(complaintTimer);
+  complaintTimer = window.setTimeout(() => {
+    complaint = "";
+    renderStatus();
+  }, 8000);
+  renderStatus();
+}
 /** The link under the pointer, shown in the status bar. */
 let linkHint = "";
 
 /** Opens a link from a terminal in the browser. A plain click is left to selecting text. */
 function openLink(event: MouseEvent, uri: string) {
   if (!(isMac ? event.metaKey : event.ctrlKey)) return;
-  invoke("open_url", { url: uri }).catch((err) => {
-    lastError = String(err);
-    renderStatus();
-  });
+  invoke("open_url", { url: uri }).catch(complain);
 }
 
 function hoverLink(uri: string) {
@@ -405,7 +415,7 @@ function reconcile(): boolean {
         placed = true;
       } else {
         // Not asked for from here (another window, an older layout): add it at the side.
-        tree = { dir: "row", kids: [tree, { leaf: id }], sizes: [3, 1] };
+        tree = { dir: "row", kids: [tree, { leaf: id }], sizes: fill([3, 1]) };
       }
     }
     if ("leaf" in tree) delete layouts[host.id];
@@ -634,10 +644,7 @@ function activate(id: string) {
 
 function newSession() {
   const cwd = sessions.find((s) => s.id === activeId)?.cwd ?? null;
-  invoke("create_session", { cwd, paneOf: null }).catch((err) => {
-    lastError = String(err);
-    renderStatus();
-  });
+  invoke("create_session", { cwd, paneOf: null }).catch(complain);
 }
 
 /** Opens another terminal beside (`row`) or below (`col`) one of a session's. */
@@ -649,8 +656,7 @@ function split(dir: "row" | "col", host = activeId, target = host ? focusedPane(
   pendingSplit = { host, target, dir };
   invoke("create_session", { cwd, paneOf: host }).catch((err) => {
     pendingSplit = null;
-    lastError = String(err);
-    renderStatus();
+    complain(err);
   });
 }
 
@@ -789,7 +795,8 @@ function tilde(path: string): string {
 
 function describe(s: SessionInfo): { title: string; sub: string; state: string } {
   const dir = s.branch ? `${tilde(s.cwd)} ⎇ ${s.branch}` : tilde(s.cwd);
-  const base = s.name ?? dir.split("/").filter(Boolean).pop() ?? dir;
+  const folder = tilde(s.cwd).split("/").filter(Boolean).pop() ?? tilde(s.cwd);
+  const base = s.name ?? (s.branch ? `${folder} ⎇ ${s.branch}` : folder);
   if (!s.running) {
     const sub = s.claude ? `${dir} · resumes claude` : `${dir} · stopped`;
     return { title: base, sub, state: "stopped" };
@@ -1125,8 +1132,10 @@ function renameProject(key: string, label: HTMLElement) {
   input.addEventListener("keydown", (event) => {
     // Keep the app's shortcuts and the terminal out of it.
     event.stopPropagation();
-    if (event.key === "Enter") finish(true);
-    else if (event.key === "Escape") finish(false);
+    if (event.key !== "Enter" && event.key !== "Escape") return;
+    // The field goes away and the terminal takes the focus: the key must not follow it there.
+    event.preventDefault();
+    finish(event.key === "Enter");
   });
   input.addEventListener("blur", () => finish(true));
 }
@@ -1140,8 +1149,7 @@ async function editLessons(key: string) {
   try {
     lessons = await invoke<string[]>("lessons_read", { project: key });
   } catch (err) {
-    lastError = String(err);
-    renderStatus();
+    complain(err);
     return;
   }
   document.getElementById("lessons")?.remove();
@@ -1227,7 +1235,7 @@ function projectHeader(key: string) {
     item.append(el("span", "chevron"), name, rename, count);
     // Lessons belong to a repository, so "Other" has none.
     if (key !== "") {
-      const lessons = el("button", "rename lessons");
+      const lessons = el("button", "lessons");
       lessons.type = "button";
       lessons.textContent = "≡";
       lessons.title = "Lessons for this project's workers";
@@ -1350,10 +1358,11 @@ function renderStatus() {
     text = outdated;
   } else if (connected && pane?.state === "attached") {
     state = "attached";
-    text = linkHint || (info ? `${info.id} · pid ${info.pid ?? "?"}` : "");
+    text = complaint || linkHint || (info ? `${info.id} · pid ${info.pid ?? "?"}` : "");
   } else if (connected && !pane) {
     state = "idle";
   }
+  if (!outdated && state !== "attached" && complaint) text = complaint;
   dot.dataset.state = state;
   stateLabel.textContent = state;
   detail.textContent = text;

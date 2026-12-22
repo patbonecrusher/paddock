@@ -111,12 +111,8 @@ test("an address printed later is a link too, in whichever terminal it is", asyn
   await expect.poll(() => daemon.calls("open_url")).toEqual([{ url: "http://localhost:5173/" }]);
 });
 
-// BUG in the app, see `openLink` and `renderStatus` in src/main.ts: when
-// `open_url` fails, `openLink` keeps the reason in `lastError` and redraws the
-// status bar, but the status bar shows `lastError` only while the terminal is
-// not attached, and a link can only be clicked in one that is. The reason is
-// never seen: ⌘-click on a link that cannot be opened does nothing at all.
-test.fail("a link that cannot be opened says why in the status bar", async ({ page }) => {
+// Once a bug, see `openLink` and `renderStatus` in src/main.ts.
+test("a link that cannot be opened says why in the status bar", async ({ page }) => {
   const daemon = await openTerminal(page);
   await daemon.fail("open_url", "not opening the link: no browser");
   const point = await hover(page, daemon, 10, 0, /⌘-click/);

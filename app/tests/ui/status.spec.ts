@@ -118,13 +118,8 @@ test.describe("connection", () => {
     await expect(page.locator("#empty")).toBeVisible();
   });
 
-  // BUG in the app, see `renderStatus` in src/main.ts: the status bar shows
-  // `lastError` only while the terminal on screen is not attached. With a
-  // terminal attached, which is the usual state, an error is set and never
-  // seen: a new session or a split that could not be started (`newSession`,
-  // `split`), and a link that could not be opened (`openLink`; there is a
-  // test for that one in links.spec.ts).
-  test.fail("a session that cannot be started is reported while a terminal is on screen", async ({ page }) => {
+  // Once a bug, see `renderStatus` in src/main.ts.
+  test("a session that cannot be started is reported while a terminal is on screen", async ({ page }) => {
     const daemon = await openMain(page, { sessions: [shell("a")] });
     await expect(page.locator("#state")).toHaveText("attached");
     await daemon.fail("create_session", "not connected");

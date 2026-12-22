@@ -145,7 +145,8 @@ button:hover {
   user-select: text;
 }
 
-.project .rename {
+.project .rename,
+.project .lessons {
   visibility: hidden;
   border: none;
   padding: 0 4px;
@@ -155,11 +156,13 @@ button:hover {
   line-height: 14px;
 }
 
-.project:hover .rename {
+.project:hover .rename,
+.project:hover .lessons {
   visibility: visible;
 }
 
-.project .rename:hover {
+.project .rename:hover,
+.project .lessons:hover {
   color: var(--text);
 }
 

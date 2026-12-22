@@ -254,13 +254,8 @@ test.describe("renaming a project", () => {
     await expect(project(page, "Main app")).toHaveCount(1);
   });
 
-  // BUG in the app, see `renameProject` in src/main.ts: the Enter that keeps
-  // the name is also typed into the terminal. The field's keydown handler
-  // calls `finish`, which removes the field and hands the keyboard to the
-  // terminal before the key press is over, and does not `preventDefault()`:
-  // the rest of the key press lands in the terminal, which sends "\r" to the
-  // session. A shell or Claude Code there runs whatever is on its input line.
-  test.fail("the Enter that keeps a new name is not typed into the terminal", async ({ page }) => {
+  // Once a bug, see `renameProject` in src/main.ts.
+  test("the Enter that keeps a new name is not typed into the terminal", async ({ page }) => {
     const daemon = await openMain(page, seed);
     await expect(page.locator("#state")).toHaveText("attached");
     await project(page, "alpha").locator(".name").dblclick();
@@ -345,13 +340,8 @@ test.describe("renaming a project", () => {
     await expect(project(page, "Half a name")).toHaveCount(1);
   });
 
-  // BUG in the app, see `reconcile` in src/main.ts: a terminal that this window
-  // did not ask for is put at the side with the sizes [3, 1], which `fill`
-  // would write as [1.5, 0.5]. The next time the session list arrives `prune`
-  // does write them so, the arrangement looks changed, the view is built a
-  // second time for nothing and the keyboard is moved to the terminal: out of
-  // a name being typed here, or out of the message field of a subagent.
-  test.fail("the list refreshing does not disturb a name being typed in a session with terminals opened elsewhere", async ({ page }) => {
+  // Once a bug, see `reconcile` in src/main.ts.
+  test("the list refreshing does not disturb a name being typed in a session with terminals opened elsewhere", async ({ page }) => {
     const daemon = await openMain(page, seed);
     await expect(cells(page)).toHaveCount(3);
     await project(page, "alpha").locator(".name").dblclick();
@@ -413,11 +403,8 @@ test.describe("session rows", () => {
     await expect(page.locator("#sessions > li.session .head .title")).toHaveText(["src", "~", "/"]);
   });
 
-  // BUG in the app, see `describe` in src/main.ts: the title is the last part
-  // of "folder ⎇ branch" split at "/", not of the folder. A shell in
-  // ~/projects/alpha on the branch feature/login is titled "login"; on a
-  // branch without a slash the title is "alpha ⎇ main".
-  test.fail("a session without a name is called after its folder, whatever its branch is called", async ({ page }) => {
+  // Once a bug, see `describe` in src/main.ts.
+  test("a session without a name is called after its folder, whatever its branch is called", async ({ page }) => {
     await openMain(page, { sessions: [shell("s1", { cwd: ALPHA, project: ALPHA, branch: "feature/login" })] });
     await expect(page.locator("#sessions > li.session .head .sub")).toHaveText("~/projects/alpha ⎇ feature/login");
     await expect(page.locator("#sessions > li.session .head .title")).toContainText("alpha", { timeout: 1000 });
@@ -647,6 +634,41 @@ test.describe("subagents", () => {
     await expect(agents(page).locator(".title")).toHaveText(["task r1"]);
   });
 
+  test("the subagents of a Claude in a split are listed under that split's line", async ({ page }) => {
+    const daemon = await openMain(page, {
+      sessions: [
+        claude("c1", { name: "lead" }, { agents: [agent("m1", "running")] }),
+        claude("s1", { pane_of: "c1", name: "side" }, { agents: [agent("x1", "running", { tools: 4 }), agent("x2", "done")] }),
+        claude("s2", { pane_of: "c1", name: "quiet" }),
+      ],
+    });
+    const lead = row(page, "lead");
+    // The session's own subagent stays where it was, below the split terminals.
+    await expect(lead.locator(":scope > ul.agents").last().locator(".title")).toHaveText(["task m1"]);
+    // Each split's subagents follow its line; a split without any has nothing under it.
+    await expect(lead.locator(":scope > ul.agents").first().locator(":scope > li.term .title")).toHaveText(["side", "quiet"]);
+    const nested = lead.locator("li.term + li.nest .agent");
+    await expect(nested.locator(".title")).toHaveText(["task x1", "task x2"]);
+    await expect(lead.locator("li.nest")).toHaveCount(1);
+    // One step further in than the session's own.
+    await expect(nested.first()).toHaveCSS("padding-left", "34px");
+    await expect(nested.first().locator(".count")).toHaveText("4");
+
+    // Its transcript is asked for from the split's own terminal.
+    await nested.first().click();
+    await expect(page.locator("#feed")).toBeVisible();
+    expect(await daemon.calls("follow")).toEqual([{ session: "s1", agent: "x1", onEvent: "<channel>" }]);
+
+    // Clearing the split's finished ones leaves the session's own alone.
+    await lead.locator("li.nest .clear").click();
+    await expect(lead.locator("li.nest .agent .title")).toHaveText(["task x1"]);
+    await expect(lead.locator(":scope > ul.agents").last().locator(".title")).toHaveText(["task m1"]);
+
+    // When its last subagent goes, so does the space under the split.
+    await daemon.update("s1", { claude: { session_id: "conversation-s1", name: null, status: "idle", waiting: null, activity: null, agents: [] } });
+    await expect(lead.locator("li.nest")).toHaveCount(0);
+  });
+
   test("clicking a subagent opens its transcript, and a message for it goes through the coordinator", async ({ page }) => {
     const daemon = await openMain(page, {
       sessions: withAgents([agent("r1", "running", { tools: 3 })]),
@@ -686,5 +708,78 @@ test.describe("subagents", () => {
     await page.keyboard.press("Escape");
     await expect(page.locator("#feed")).toBeHidden();
     expect(await daemon.calls("unfollow")).toHaveLength(1);
+  });
+});
+
+test.describe("lessons", () => {
+  const sessions = [claude("a1", { cwd: ALPHA, project: ALPHA, name: "coordinator" }), shell("o1", { cwd: `${HOME}/scratch`, name: "scratch" })];
+  const dialog = (page: Page) => page.locator("dialog#lessons");
+  const open = async (page: Page) => {
+    await project(page, "alpha").hover();
+    await project(page, "alpha").locator("button.lessons").click();
+    await expect(dialog(page)).toBeVisible();
+  };
+
+  test("a project's lessons can be changed, removed and added to", async ({ page }) => {
+    const daemon = await openMain(page, { sessions, lessons: { [ALPHA]: ["Run the unit tests only.", "Do not push."] } });
+    await open(page);
+    // Opening the list does not fold the project.
+    await expect(project(page, "alpha")).not.toHaveClass(/collapsed/);
+    expect(await daemon.calls("lessons_read")).toEqual([{ project: ALPHA }]);
+    await expect(dialog(page).locator("h2")).toHaveText("Lessons · alpha");
+    const fields = dialog(page).locator("textarea");
+    await expect(fields).toHaveCount(2);
+    await expect(fields.first()).toHaveValue("Run the unit tests only.");
+    await expect(dialog(page).locator(".none")).toBeHidden();
+
+    await fields.first().fill("Run make test-unit;\n  not make test.");
+    await dialog(page).locator("li").nth(1).locator(".remove").click();
+    await dialog(page).locator("button.add").click();
+    await expect(fields.last()).toBeFocused();
+    // Typing here reaches neither the terminal nor the app's shortcuts.
+    await page.keyboard.type("Ask before deleting a branch.");
+    await page.keyboard.press("Enter");
+    await dialog(page).locator("button.add").click();
+    await dialog(page).locator("button.primary").click();
+
+    await expect(dialog(page)).toHaveCount(0);
+    expect(await daemon.calls("lessons_write")).toEqual([
+      { project: ALPHA, lessons: ["Run make test-unit; not make test.", "Ask before deleting a branch."] },
+    ]);
+    expect(await daemon.calls("pty_write")).toEqual([]);
+
+    // What was saved is what opens next time.
+    await open(page);
+    await expect(dialog(page).locator("textarea")).toHaveCount(2);
+  });
+
+  test("Cancel and Esc save nothing, and an empty list says so", async ({ page }) => {
+    const daemon = await openMain(page, { sessions });
+    await open(page);
+    await expect(dialog(page).locator(".none")).toBeVisible();
+    await dialog(page).locator("button.add").click();
+    await page.keyboard.type("half a thought");
+    await page.keyboard.press("Escape");
+    await expect(dialog(page)).toHaveCount(0);
+    await open(page);
+    await expect(dialog(page).locator("textarea")).toHaveCount(0);
+    await dialog(page).getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog(page)).toHaveCount(0);
+    expect(await daemon.calls("lessons_write")).toEqual([]);
+  });
+
+  test("a list that cannot be saved stays open and says why", async ({ page }) => {
+    const daemon = await openMain(page, { sessions, lessons: { [ALPHA]: ["Do not push."] } });
+    await open(page);
+    await daemon.fail("lessons_write", "cannot write lessons.md: read-only");
+    await dialog(page).locator("button.primary").click();
+    await expect(dialog(page).locator(".error")).toHaveText("cannot write lessons.md: read-only");
+    await expect(dialog(page)).toBeVisible();
+  });
+
+  test("sessions outside a repository have no lessons", async ({ page }) => {
+    await openMain(page, { sessions });
+    await expect(project(page, "alpha").locator("button.lessons")).toHaveCount(1);
+    await expect(project(page, "Other").locator("button.lessons")).toHaveCount(0);
   });
 });
