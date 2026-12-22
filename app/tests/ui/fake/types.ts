@@ -82,6 +82,10 @@ export interface Seed {
   scrollback?: Record<string, string>;
   /** Transcripts of subagents, by agent id. */
   feeds?: Record<string, FeedEntry[]>;
+  /** What `changes_read` answers, by the folder asked about. A folder not listed is not a repository. */
+  changes?: Record<string, unknown>;
+  /** What `changes_diff` answers, by file. */
+  diffs?: Record<string, string>;
   /** Lessons for workers, by repository folder. */
   lessons?: Record<string, string[]>;
   /** `localStorage` as an earlier run of the app left it. */

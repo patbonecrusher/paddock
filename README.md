@@ -24,6 +24,10 @@ place of ⌘, and Ctrl+Shift+Alt+D splits down.
 - **Real terminals.** Each session is a full terminal (xterm.js) on its own PTY. Split any terminal to the right or
   down as often as you like and drag the dividers. A split that runs Claude Code gets its own line under the
   session in the sidebar, with its subagents listed beneath it.
+- **Changes at a glance.** Hover a session in a git repository and click ± to see what it changed, file by file,
+  with each file's diff. A worker in its own worktree is compared with the checkout it came from, and its branch
+  can be merged there with one click (only commits are merged, and a merge that conflicts is taken back), then
+  removed with its worktree. Discarding unmerged work takes a second click that says what will be deleted.
 - **Sessions that survive.** A background daemon owns the terminals, so closing the window loses nothing. After a
   reboot each session comes back in its directory with its scrollback, and a session that was running Claude Code
   resumes that conversation.

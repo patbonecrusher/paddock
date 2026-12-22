@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod changes;
 mod hook;
 // The same file the `paddock lesson` command keeps.
 #[allow(dead_code)]
@@ -579,6 +580,29 @@ fn open_url(url: String) -> Result<(), String> {
         .map_err(|e| format!("cannot open {url}: {e}"))
 }
 
+/// What the session in `dir` has changed in its checkout.
+#[tauri::command(async)]
+fn changes_read(dir: String) -> Result<changes::Changes, String> {
+    changes::changes(std::path::Path::new(&dir))
+}
+
+#[tauri::command(async)]
+fn changes_diff(dir: String, path: String) -> Result<String, String> {
+    changes::diff(std::path::Path::new(&dir), &path)
+}
+
+/// Merges the worktree at `dir` into the checkout it was made from.
+#[tauri::command(async)]
+fn changes_merge(dir: String) -> Result<String, String> {
+    changes::merge(std::path::Path::new(&dir))
+}
+
+/// Removes the worktree at `dir` and its branch; with `force`, unmerged and uncommitted work too.
+#[tauri::command(async)]
+fn worktree_remove(dir: String, force: bool) -> Result<(), String> {
+    changes::remove(std::path::Path::new(&dir), force)
+}
+
 /// The lessons kept for the workers of the repository at `project`.
 #[tauri::command]
 fn lessons_read(project: String) -> Vec<String> {
@@ -688,6 +712,10 @@ fn main() {
             install_hook,
             restart_daemon,
             show_settings,
+            changes_read,
+            changes_diff,
+            changes_merge,
+            worktree_remove,
             lessons_read,
             lessons_write,
             open_url

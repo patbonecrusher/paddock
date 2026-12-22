@@ -923,6 +923,8 @@ interface Row extends AgentList {
   gauge: HTMLElement;
   gaugeFill: HTMLElement;
   close: HTMLButtonElement;
+  /** Opens what the session changed in its checkout. Hidden outside a repository. */
+  changes: HTMLButtonElement;
   /** The session's extra terminals that run Claude Code, one line each. */
   terms: HTMLElement;
   termRows: Map<string, TermRow>;
@@ -947,15 +949,23 @@ function createRow(info: SessionInfo): Row {
   const gaugeFill = el("div", "gauge-fill");
   gauge.append(gaugeFill);
   text.append(title, sub, meta);
-  head.append(marker, text, close, gauge);
+  const changes = el("button", "changes");
+  changes.type = "button";
+  changes.textContent = "±";
+  changes.title = "What this session changed";
+  head.append(marker, text, changes, close, gauge);
   item.append(head, terms, agents);
 
   close.type = "button";
   close.textContent = "×";
   close.title = "Close session";
-  const row: Row = { info, item, head, marker, title, sub, meta, gauge, gaugeFill, close, terms, termRows: new Map(), agents, agentRows: new Map(), folded, clear };
+  const row: Row = { info, item, head, marker, title, sub, meta, gauge, gaugeFill, close, changes, terms, termRows: new Map(), agents, agentRows: new Map(), folded, clear };
   clear.addEventListener("click", () => clearFinished(row));
 
+  changes.addEventListener("click", (event) => {
+    event.stopPropagation();
+    void showChanges(row.info.id);
+  });
   head.addEventListener("click", () => activate(row.info.id));
   head.addEventListener("mouseleave", () => {
     close.classList.remove("confirm");
@@ -1143,6 +1153,235 @@ function renameProject(key: string, label: HTMLElement) {
 /** One header per project, made once and reused. */
 const headers = new Map<string, { item: HTMLElement; name: HTMLElement; count: HTMLElement }>();
 
+interface Changes {
+  root: string;
+  branch: string | null;
+  target: { root: string; name: string; ahead: number } | null;
+  commits: { id: string; subject: string }[];
+  more_commits: number;
+  files: { path: string; status: "added" | "modified" | "deleted" | "untracked"; added: number | null; removed: number | null }[];
+  uncommitted: number;
+}
+
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** Shows what a session changed in its checkout, file by file. A worker in a
+ *  worktree of its own can be merged into where it came from, or thrown away. */
+async function showChanges(id: string) {
+  const session = sessions.find((s) => s.id === id);
+  if (!session) return;
+  const dir = session.cwd;
+  document.getElementById("changes")?.remove();
+  const dialog = document.createElement("dialog");
+  dialog.id = "changes";
+  const title = el("h2", "");
+  const summary = el("p", "summary");
+  const notice = el("p", "notice");
+  const commits = el("ul", "commits");
+  const files = el("ul", "files");
+  const diff = el("div", "diff");
+  const body = el("div", "body");
+  body.append(files, diff);
+  const actions = el("div", "actions");
+  const refresh = el("button", "");
+  const discard = el("button", "discard");
+  const merge = el("button", "primary");
+  const done = el("button", "");
+  for (const button of [refresh, discard, merge, done]) button.type = "button";
+  refresh.textContent = "Refresh";
+  done.textContent = "Close";
+  actions.append(refresh, el("span", "gap"), discard, merge, done);
+  dialog.append(title, summary, commits, notice, body, actions);
+
+  title.textContent = `Changes · ${sessionName(session)}`;
+  let shown: string | null = null;
+  let current: Changes | null = null;
+  let merged = false;
+  /** Nothing would be lost by removing the worktree: its work is merged. */
+  let safe = false;
+
+  const say = (text: string, kind: "" | "error" | "ok" = "") => {
+    notice.textContent = text;
+    notice.dataset.kind = kind;
+  };
+
+  const showDiff = async (path: string) => {
+    shown = path;
+    for (const item of files.children) item.classList.toggle("selected", (item as HTMLElement).dataset.path === path);
+    let text: string;
+    try {
+      text = await invoke<string>("changes_diff", { dir, path });
+    } catch (err) {
+      text = String(err);
+    }
+    if (shown !== path) return;
+    const lines = text.replace(/\n$/, "").split("\n");
+    // The header git prints names the file four times over; the list already does.
+    const start = lines.findIndex((l) => l.startsWith("@@"));
+    const nodes = (start < 0 ? lines : lines.slice(start)).map((l) => {
+      const node = el("div", "line");
+      node.dataset.kind = l.startsWith("@@") ? "hunk" : l.startsWith("+") ? "add" : l.startsWith("-") ? "del" : "";
+      node.textContent = l === "" ? " " : l;
+      return node;
+    });
+    if (start < 0 && text.includes("Binary files")) nodes.splice(0, nodes.length, Object.assign(el("div", "line"), { textContent: "A binary file." }));
+    diff.replaceChildren(...nodes);
+    diff.scrollTop = 0;
+  };
+
+  const load = async () => {
+    try {
+      current = await invoke<Changes>("changes_read", { dir });
+    } catch (err) {
+      current = null;
+      summary.textContent = "";
+      commits.replaceChildren();
+      files.replaceChildren();
+      diff.replaceChildren();
+      discard.hidden = merge.hidden = true;
+      say(String(err), "error");
+      return;
+    }
+    const c = current;
+    const where = c.target
+      ? `${c.branch ?? "no branch"} → ${c.target.name}`
+      : `${c.branch ?? "no branch"}, since its last commit`;
+    const parts = [where, count(c.files.length, "file", "files")];
+    if (c.target) parts.push(count(c.commits.length + c.more_commits, "commit", "commits"));
+    if (c.uncommitted > 0) parts.push(`${c.uncommitted} not committed`);
+    if (c.target && c.target.ahead > 0) parts.push(`${c.target.name} has ${count(c.target.ahead, "commit", "commits")} it does not`);
+    summary.textContent = parts.join(" · ");
+    summary.title = tilde(c.root);
+
+    commits.replaceChildren(
+      ...c.commits.map((commit) => {
+        const item = el("li", "");
+        const hash = el("span", "id");
+        hash.textContent = commit.id;
+        item.append(hash, commit.subject);
+        return item;
+      }),
+    );
+    if (c.more_commits > 0) commits.append(Object.assign(el("li", "more"), { textContent: `… and ${c.more_commits} earlier` }));
+
+    files.replaceChildren(
+      ...c.files.map((file) => {
+        const item = el("li", "");
+        item.dataset.path = file.path;
+        item.dataset.status = file.status;
+        const name = el("span", "path");
+        name.textContent = file.path;
+        name.title = file.path;
+        const added = el("span", "added");
+        const removed = el("span", "removed");
+        added.textContent = file.added === null ? "bin" : file.added > 0 ? `+${file.added}` : "";
+        removed.textContent = file.removed ? `−${file.removed}` : "";
+        item.title = `${file.path}\n${file.status}`;
+        item.append(name, added, removed);
+        item.addEventListener("click", () => void showDiff(file.path));
+        return item;
+      }),
+    );
+    if (c.files.length === 0) {
+      diff.replaceChildren(Object.assign(el("div", "line"), { textContent: "Nothing has changed." }));
+      shown = null;
+    } else {
+      await showDiff(c.files.some((f) => f.path === shown) ? shown! : c.files[0].path);
+    }
+
+    // Only a worktree of its own has somewhere to merge to, and can be removed.
+    discard.hidden = merge.hidden = !c.target;
+    discard.classList.remove("confirm");
+    const nothing = c.commits.length + c.more_commits === 0;
+    safe = merged && nothing && c.uncommitted === 0;
+    if (safe) {
+      merge.hidden = true;
+      discard.textContent = "Remove worker and worktree";
+      discard.title = "Its work is merged: close the session and remove its folder and branch";
+    } else {
+      merge.textContent = c.target ? `Merge into ${c.target.name}` : "Merge";
+      merge.disabled = nothing || c.uncommitted > 0;
+      merge.title = nothing
+        ? "No commits to merge"
+        : c.uncommitted > 0
+          ? "Only commits are merged: have the work committed first"
+          : `Merge ${c.branch} into ${c.target?.name} in ${tilde(c.target?.root ?? "")}`;
+      discard.textContent = "Discard…";
+      discard.title = "Close the session and delete its worktree and branch";
+    }
+  };
+
+  merge.addEventListener("click", () => {
+    merge.disabled = true;
+    say("Merging…");
+    invoke<string>("changes_merge", { dir }).then(
+      (result) => {
+        merged = true;
+        say(`Merged into ${current?.target?.name}. ${result}`, "ok");
+        void load();
+      },
+      (err) => {
+        say(String(err), "error");
+        void load();
+      },
+    );
+  });
+
+  discard.addEventListener("click", () => {
+    // Throwing work away takes a second click that says what goes.
+    if (!safe && !discard.classList.contains("confirm")) {
+      discard.classList.add("confirm");
+      const c = current;
+      const lost = [
+        c && c.commits.length + c.more_commits > 0 ? count(c.commits.length + c.more_commits, "commit", "commits") : "",
+        c && c.uncommitted > 0 ? `${c.uncommitted} uncommitted` : "",
+      ].filter(Boolean);
+      discard.textContent = lost.length > 0 ? `Delete ${lost.join(" and ")}?` : "Delete the worktree?";
+      return;
+    }
+    const force = !safe;
+    void (async () => {
+      try {
+        // The session first: its shell is standing in the folder that goes.
+        const extra = sessions.filter((x) => x.pane_of === id);
+        for (const x of [...extra, ...sessions.filter((x) => x.id === id)]) await invoke("close_session", { session: x.id });
+        await invoke("worktree_remove", { dir, force });
+        close();
+      } catch (err) {
+        say(String(err), "error");
+        discard.classList.remove("confirm");
+        discard.textContent = "Discard…";
+      }
+    })();
+  });
+
+  const close = () => {
+    dialog.close();
+    dialog.remove();
+    focusActive();
+  };
+  refresh.addEventListener("click", () => {
+    say("");
+    void load();
+  });
+  done.addEventListener("click", close);
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    close();
+  });
+  // Keep the app's shortcuts and the terminal out of it.
+  dialog.addEventListener("keydown", (event) => event.stopPropagation());
+  discard.addEventListener("mouseleave", () => {
+    if (!discard.classList.contains("confirm")) return;
+    discard.classList.remove("confirm");
+    discard.textContent = "Discard…";
+  });
+
+  document.body.append(dialog);
+  dialog.showModal();
+  await load();
+}
+
 /** Shows the lessons kept for a project's workers, to edit, add to or remove. */
 async function editLessons(key: string) {
   let lessons: string[];
@@ -1324,6 +1563,7 @@ function render() {
     row.item.style.marginLeft = `${(depths.get(s.id) ?? 0) * 14}px`;
     row.marker.dataset.state = state;
     setText(row.title, title);
+    row.changes.hidden = !s.branch;
     setText(row.sub, sub);
     row.sub.title = `${s.cwd}\n${sub}`;
     const usage = modelLine(s.running && s.claude ? s.claude : {});

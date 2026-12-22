@@ -139,4 +139,7 @@ where the lessons would mislead.
   user which folder needs `--allow-write`.
 - Workers edit the same files you do. Give them separate areas, or separate
   worktrees, when they change code in parallel.
+- The user can look over a worker's changes and merge its branch from the app
+  (the ± on its row). Only commits are merged, so have a worker commit its
+  work before you report it done, and say so when the user may want to merge.
 - Close workers when their results are in, unless the user wants to keep them.

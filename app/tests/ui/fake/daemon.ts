@@ -44,6 +44,7 @@ const state: State = kept
       next: 1,
     };
 
+const changes: Record<string, unknown> = structuredClone(seed.changes ?? {});
 const lessons: Record<string, string[]> = structuredClone(seed.lessons ?? {});
 
 function keep() {
@@ -198,6 +199,27 @@ const commands: Record<string, (args: Record<string, unknown>) => unknown> = {
   },
   show_settings() {},
   open_url() {},
+  changes_read(args) {
+    const known = changes[args.dir as string];
+    if (!known) throw "not in a git repository";
+    return structuredClone(known);
+  },
+  changes_diff(args) {
+    const text = seed.diffs?.[args.path as string];
+    if (text === undefined) throw `no diff for ${String(args.path)}`;
+    return text;
+  },
+  // As git does it: the branch's commits are then the target's too, and nothing differs any more.
+  changes_merge(args) {
+    const known = changes[args.dir as string] as { commits: unknown[]; more_commits: number; files: unknown[] };
+    known.commits = [];
+    known.more_commits = 0;
+    known.files = [];
+    return "Fast-forward";
+  },
+  worktree_remove(args) {
+    delete changes[args.dir as string];
+  },
   lessons_read: (args) => structuredClone(lessons[args.project as string] ?? []),
   lessons_write(args) {
     lessons[args.project as string] = args.lessons as string[];

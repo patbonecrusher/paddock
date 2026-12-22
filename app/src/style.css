@@ -328,6 +328,7 @@ button:hover {
   background: var(--bad);
 }
 
+.session .changes,
 .session .close {
   visibility: hidden;
   border: none;
@@ -337,6 +338,7 @@ button:hover {
   line-height: 18px;
 }
 
+.session .head:hover .changes,
 .session .head:hover .close,
 .session .close.confirm {
   visibility: visible;
@@ -937,4 +939,204 @@ main {
 #lessons .primary {
   border-color: var(--you);
   color: var(--you);
+}
+
+/* What a session changed */
+
+.session .changes {
+  font-size: 12px;
+}
+
+.session .changes[hidden] {
+  display: none;
+}
+
+#changes {
+  width: min(1100px, calc(100vw - 60px));
+  height: calc(100vh - 60px);
+  box-sizing: border-box;
+  padding: 16px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--bar);
+  color: var(--text);
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+#changes[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+#changes::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+
+#changes h2 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+
+#changes p {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+#changes .notice:empty {
+  display: none;
+}
+
+#changes .notice[data-kind="error"] {
+  color: var(--bad);
+}
+
+#changes .notice[data-kind="ok"] {
+  color: var(--ok);
+}
+
+#changes .commits {
+  max-height: 84px;
+  margin: 0 0 8px;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  font-size: 11.5px;
+}
+
+#changes .commits:empty {
+  display: none;
+}
+
+#changes .commits .id {
+  margin-right: 8px;
+  color: var(--muted);
+  font-family: ui-monospace, Menlo, monospace;
+}
+
+#changes .commits .more {
+  color: var(--muted);
+}
+
+#changes .body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  margin-bottom: 10px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+#changes .files {
+  flex: none;
+  width: 260px;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  border-right: 1px solid var(--edge);
+  list-style: none;
+  font-size: 12px;
+}
+
+#changes .files:empty {
+  display: none;
+}
+
+#changes .files li {
+  display: flex;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+#changes .files li:hover {
+  background: var(--hover);
+}
+
+#changes .files li.selected {
+  background: var(--active);
+}
+
+#changes .files .path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  /* The end of a path says more than its start. */
+  direction: rtl;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#changes .files li[data-status="deleted"] .path {
+  text-decoration: line-through;
+}
+
+#changes .files li[data-status="added"] .path,
+#changes .files li[data-status="untracked"] .path {
+  color: var(--ok);
+}
+
+#changes .files .added,
+#changes .diff .line[data-kind="add"] {
+  color: var(--ok);
+}
+
+#changes .files .removed,
+#changes .diff .line[data-kind="del"] {
+  color: var(--bad);
+}
+
+#changes .files .added,
+#changes .files .removed {
+  font-variant-numeric: tabular-nums;
+}
+
+#changes .diff {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 0;
+  overflow: auto;
+  background: var(--bg);
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+#changes .diff .line {
+  padding: 0 10px;
+  white-space: pre;
+}
+
+#changes .diff .line[data-kind="hunk"] {
+  margin-top: 6px;
+  color: var(--muted);
+  background: var(--bar);
+}
+
+#changes .actions {
+  display: flex;
+  gap: 8px;
+}
+
+#changes .gap {
+  flex: 1;
+}
+
+#changes .primary {
+  border-color: var(--you);
+  color: var(--you);
+}
+
+#changes button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+#changes .discard.confirm {
+  border-color: var(--bad);
+  color: var(--bad);
 }
