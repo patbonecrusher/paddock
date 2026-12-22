@@ -876,11 +876,22 @@ function dismiss(conversation: string, agents: AgentInfo[]) {
   render();
 }
 
-interface TermRow {
+/** Whatever lists the subagents of one Claude Code: a session, or one of its extra terminals. */
+interface AgentList {
+  info: SessionInfo;
+  agents: HTMLElement;
+  agentRows: Map<string, AgentRow>;
+  folded: HTMLElement;
+  clear: HTMLElement;
+}
+
+interface TermRow extends AgentList {
   item: HTMLElement;
   marker: HTMLElement;
   title: HTMLElement;
   sub: HTMLElement;
+  /** Holds `agents` in the list of terminals, right under this one. */
+  nest: HTMLElement;
 }
 
 interface AgentRow {
@@ -895,8 +906,7 @@ interface AgentRow {
 /** The sidebar entry for one session. Rows are kept and updated in place:
  *  the list refreshes every second while agents work, and rebuilding it would
  *  swallow clicks and reset the close confirmation. */
-interface Row {
-  info: SessionInfo;
+interface Row extends AgentList {
   item: HTMLElement;
   head: HTMLElement;
   marker: HTMLElement;
@@ -909,10 +919,6 @@ interface Row {
   /** The session's extra terminals that run Claude Code, one line each. */
   terms: HTMLElement;
   termRows: Map<string, TermRow>;
-  agents: HTMLElement;
-  agentRows: Map<string, AgentRow>;
-  folded: HTMLElement;
-  clear: HTMLElement;
 }
 
 const rows = new Map<string, Row>();
@@ -941,10 +947,7 @@ function createRow(info: SessionInfo): Row {
   close.textContent = "×";
   close.title = "Close session";
   const row: Row = { info, item, head, marker, title, sub, meta, gauge, gaugeFill, close, terms, termRows: new Map(), agents, agentRows: new Map(), folded, clear };
-  clear.addEventListener("click", () => {
-    const claude = row.info.claude;
-    if (claude) dismiss(claude.session_id, claude.agents);
-  });
+  clear.addEventListener("click", () => clearFinished(row));
 
   head.addEventListener("click", () => activate(row.info.id));
   head.addEventListener("mouseleave", () => {
@@ -970,6 +973,11 @@ function createRow(info: SessionInfo): Row {
   return row;
 }
 
+function clearFinished(owner: AgentList) {
+  const claude = owner.info.claude;
+  if (claude) dismiss(claude.session_id, claude.agents);
+}
+
 /** Lists the Claude Code conversations running in a session's extra terminals:
  *  without this, a split's Claude would be out of sight in the sidebar. */
 function updateTerms(row: Row) {
@@ -978,7 +986,7 @@ function updateTerms(row: Row) {
   for (const id of [...row.termRows.keys()]) {
     if (!extra.some((x) => x.id === id)) row.termRows.delete(id);
   }
-  const nodes = extra.map((x) => {
+  const nodes = extra.flatMap((x) => {
     let entry = row.termRows.get(x.id);
     if (!entry) {
       const item = el("li", "agent term");
@@ -986,12 +994,20 @@ function updateTerms(row: Row) {
       const text = el("div", "text");
       const title = el("div", "title");
       const sub = el("div", "sub");
+      const nest = el("li", "nest");
+      const agents = el("ul", "agents");
+      const folded = el("li", "folded");
+      const clear = el("li", "clear");
       text.append(title, sub);
       item.append(marker, text);
-      entry = { item, marker, title, sub };
-      row.termRows.set(x.id, entry);
+      nest.append(agents);
+      const made: TermRow = { info: x, item, marker, title, sub, nest, agents, agentRows: new Map(), folded, clear };
+      entry = made;
+      row.termRows.set(x.id, made);
       item.addEventListener("click", () => activate(x.id));
+      clear.addEventListener("click", () => clearFinished(made));
     }
+    entry.info = x;
     const { title, sub, state } = describe(x);
     const usage = modelLine(x.running && x.claude ? x.claude : {}).text;
     entry.item.classList.toggle("selected", host === activeId && focusedPane(host) === x.id);
@@ -1001,12 +1017,16 @@ function updateTerms(row: Row) {
     setText(entry.title, title);
     setText(entry.sub, sub);
     entry.item.title = [x.cwd, sub, usage, "A terminal in this session: click to go to it"].filter(Boolean).join("\n");
-    return entry.item;
+    // Its subagents sit one step further in than the session's own.
+    updateAgents(entry, 12);
+    return entry.agents.children.length > 0 ? [entry.item, entry.nest] : [entry.item];
   });
   arrange(row.terms, nodes);
 }
 
-function updateAgents(row: Row, conversation: string, all: AgentInfo[]) {
+function updateAgents(row: AgentList, indent = 0) {
+  const conversation = row.info.claude?.session_id ?? "";
+  const all = row.info.claude?.agents ?? [];
   // An agent that starts running again is shown again.
   const agents = all.filter((a) => a.status === "running" || !dismissed.has(`${conversation}:${a.id}`));
   // Everything still running, plus the most recently finished few.
@@ -1020,6 +1040,7 @@ function updateAgents(row: Row, conversation: string, all: AgentInfo[]) {
   const nodes: HTMLElement[] = [];
   if (hidden.size > 0) {
     setText(row.folded, `${hidden.size} earlier finished`);
+    if (indent) row.folded.style.paddingLeft = `${36 + indent}px`;
     nodes.push(row.folded);
   }
   for (const agent of shown) {
@@ -1056,7 +1077,7 @@ function updateAgents(row: Row, conversation: string, all: AgentInfo[]) {
           ? "unread"
           : "";
     const type = agent.agent_type ?? "agent";
-    entry.item.style.paddingLeft = `${22 + (Math.max(1, agent.depth) - 1) * 12}px`;
+    entry.item.style.paddingLeft = `${22 + indent + (Math.max(1, agent.depth) - 1) * 12}px`;
     entry.marker.dataset.state = agent.status === "running" ? "busy" : agent.status;
     setText(entry.title, agent.description ?? type);
     setText(entry.sub, agent.activity ? `${type} · ${agent.activity}` : type);
@@ -1067,6 +1088,7 @@ function updateAgents(row: Row, conversation: string, all: AgentInfo[]) {
   }
   if (finished.length > 0) {
     setText(row.clear, `Clear ${finished.length} finished`);
+    if (indent) row.clear.style.paddingLeft = `${36 + indent}px`;
     nodes.push(row.clear);
   }
   arrange(row.agents, nodes);
@@ -1217,7 +1239,7 @@ function render() {
     if (row.gaugeFill.style.width !== width) row.gaugeFill.style.width = width;
     row.gauge.title = usage.fill === null ? "" : `Context ${Math.round(usage.fill * 100)}% used`;
     updateTerms(row);
-    updateAgents(row, s.claude?.session_id ?? "", s.claude?.agents ?? []);
+    updateAgents(row);
   }
   arrange(list, grouped(top));
   empty.hidden = !connected || top.length > 0;
