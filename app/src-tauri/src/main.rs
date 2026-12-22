@@ -4,6 +4,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod hook;
+// The same file the `paddock lesson` command keeps.
+#[allow(dead_code)]
+#[path = "../../../crates/daemon/src/cli/lessons.rs"]
+mod lessons;
 
 use paddock_proto::{
     ClientMsg, Frame, PROTOCOL, ServerMsg, home_dir, read_frame, socket_path, write_control,
@@ -525,6 +529,29 @@ fn open_url(url: String) -> Result<(), String> {
         .map_err(|e| format!("cannot open {url}: {e}"))
 }
 
+/// The lessons kept for the workers of the repository at `project`.
+#[tauri::command]
+fn lessons_read(project: String) -> Vec<String> {
+    lessons::load(std::path::Path::new(&project))
+}
+
+/// Replaces them. An empty list leaves an empty file, so the change shows in git.
+#[tauri::command]
+fn lessons_write(project: String, lessons: Vec<String>) -> Result<(), String> {
+    let root = std::path::Path::new(&project);
+    if !root.is_dir() {
+        return Err(format!("{project} is not a folder"));
+    }
+    let mut kept = Vec::new();
+    for lesson in &lessons {
+        lessons::add(&mut kept, lesson);
+    }
+    if kept.is_empty() && !lessons::file(root).exists() {
+        return Ok(());
+    }
+    lessons::save(root, &kept)
+}
+
 /// Opens Settings, on `pane` when one is named.
 #[tauri::command]
 fn show_settings(app: AppHandle, pane: Option<String>) {
@@ -611,6 +638,8 @@ fn main() {
             install_hook,
             restart_daemon,
             show_settings,
+            lessons_read,
+            lessons_write,
             open_url
         ])
         .run(tauri::generate_context!())

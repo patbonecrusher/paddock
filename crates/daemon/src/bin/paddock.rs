@@ -10,6 +10,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+#[path = "../cli/lessons.rs"]
+mod lessons;
+#[path = "../cli/review.rs"]
+mod review;
+
 const USAGE: &str = "\
 paddock: workers for Paddock
 
@@ -40,7 +45,16 @@ paddock: workers for Paddock
       List the workers of this session (or every session).
   paddock close [--remove-worktree] ID...
       End workers and remove them. With --remove-worktree, also remove each
-      one's git worktree, unless it has uncommitted work. Branches are kept.";
+      one's git worktree, unless it has uncommitted work. Branches are kept.
+  paddock review ID...
+      Print what went on in each worker's run, from its transcript: prompts
+      it needed after its task, actions the person declined, failed tool
+      calls, time and tokens. Material for lessons.
+  paddock lesson add TEXT | list | remove NUMBER...
+      Lessons for this project's workers, kept one per line in
+      .paddock/lessons.md at the top of the repository. `spawn` gives the
+      most recent ones to every new worker (not with --no-lessons) and asks
+      it to end its report with what slowed it down.";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -121,6 +135,26 @@ fn print_worker(id: &str, state: &str, report: Option<&str>, waiting: Option<&st
         println!("{report}");
     }
     println!();
+}
+
+/// Where Claude Code keeps its transcripts.
+fn claude_dir() -> PathBuf {
+    match std::env::var_os("CLAUDE_CONFIG_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".claude"),
+    }
+}
+
+/// The folder a project's lessons belong to: the top of the repository `dir`
+/// is in (the main one, for a worktree), or `dir` itself outside any.
+fn project_root(dir: &Path) -> PathBuf {
+    git(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .ok()
+        .map(PathBuf::from)
+        .filter(|common| common.file_name().is_some_and(|name| name == ".git"))
+        .and_then(|common| common.parent().map(Path::to_path_buf))
+        .or_else(|| git(dir, &["rev-parse", "--show-toplevel"]).ok().map(PathBuf::from))
+        .unwrap_or_else(|| dir.to_path_buf())
 }
 
 /// Runs git in `dir`, returning its output, or its error text.
@@ -278,6 +312,7 @@ fn run(args: &[String]) -> Result<i32, String> {
                 None => Vec::new(),
             };
             let sandbox = take_switch(&mut rest, "--sandbox");
+            let no_lessons = take_switch(&mut rest, "--no-lessons");
             let mut allow_write = Vec::new();
             while let Some(dir) = take_flag(&mut rest, "--allow-write")? {
                 allow_write.push(dir);
@@ -314,6 +349,9 @@ fn run(args: &[String]) -> Result<i32, String> {
                 return Err("spawn needs a task, or --handoff FILE".into());
             }
 
+            // Read where the coordinator stands: a new worktree has no lessons file of its own.
+            let brief = (!no_lessons).then(|| lessons::brief(&lessons::load(&project_root(&dir))));
+
             // Reach the daemon before creating anything on disk.
             let mut stream = connect()?;
             if let Some(branch) = &worktree {
@@ -332,6 +370,10 @@ fn run(args: &[String]) -> Result<i32, String> {
                 } else {
                     format!("{task}\n\n{read_it}")
                 };
+            }
+
+            if let Some(brief) = brief {
+                task = format!("{task}\n\n{brief}");
             }
 
             let claude_args = if sandbox {
@@ -513,6 +555,102 @@ fn run(args: &[String]) -> Result<i32, String> {
                 }
             }
             Ok(code)
+        }
+        "review" => {
+            if rest.is_empty() {
+                return Err("review needs at least one worker id".into());
+            }
+            let mut stream = connect()?;
+            let all = sessions(&mut stream)?;
+            let mut code = 0;
+            for id in &rest {
+                println!("== worker {id} ==");
+                let found = all
+                    .iter()
+                    .find(|s| &s.id == id)
+                    .ok_or_else(|| "no such session".to_string())
+                    .and_then(|s| {
+                        s.claude
+                            .as_ref()
+                            .map(|c| c.session_id.clone())
+                            .ok_or_else(|| "Claude Code is not running in it".to_string())
+                    })
+                    .and_then(|conversation| {
+                        review::transcript(&claude_dir(), &conversation)
+                            .ok_or_else(|| "its transcript was not found".to_string())
+                    })
+                    .and_then(|path| {
+                        std::fs::read_to_string(&path)
+                            .map_err(|e| format!("cannot read {}: {e}", path.display()))
+                    });
+                match found {
+                    Ok(text) => println!("{}", review::render(&review::review(&text))),
+                    Err(e) => {
+                        println!("no review: {e}\n");
+                        code = 1;
+                    }
+                }
+            }
+            Ok(code)
+        }
+        "lesson" | "lessons" => {
+            let root = project_root(&std::env::current_dir().map_err(|e| e.to_string())?);
+            let mut known = lessons::load(&root);
+            let action = if rest.is_empty() { "list".to_string() } else { rest.remove(0) };
+            match action.as_str() {
+                "add" => {
+                    let text = rest.join(" ");
+                    if text.trim().is_empty() {
+                        return Err("lesson add needs the lesson".into());
+                    }
+                    if lessons::add(&mut known, &text) {
+                        lessons::save(&root, &known)?;
+                        eprintln!(
+                            "lesson {} saved in {}",
+                            known.len(),
+                            lessons::file(&root).display()
+                        );
+                    } else {
+                        eprintln!("already known; nothing added");
+                    }
+                    Ok(0)
+                }
+                "list" => {
+                    for (i, lesson) in known.iter().enumerate() {
+                        println!("{}. {lesson}", i + 1);
+                    }
+                    if known.is_empty() {
+                        eprintln!("no lessons yet in {}", lessons::file(&root).display());
+                    } else if known.len() > lessons::PASSED_ON {
+                        eprintln!(
+                            "new workers get the last {}; merge or remove old ones to keep the list short",
+                            lessons::PASSED_ON
+                        );
+                    }
+                    Ok(0)
+                }
+                "remove" => {
+                    let mut numbers = Vec::new();
+                    for arg in &rest {
+                        match arg.parse::<usize>() {
+                            Ok(n) if (1..=known.len()).contains(&n) => numbers.push(n),
+                            _ => return Err(format!("no lesson numbered {arg}; see `paddock lesson list`")),
+                        }
+                    }
+                    if numbers.is_empty() {
+                        return Err("lesson remove needs a number from `paddock lesson list`".into());
+                    }
+                    let mut n = 0;
+                    known.retain(|_| {
+                        n += 1;
+                        !numbers.contains(&n)
+                    });
+                    lessons::save(&root, &known)?;
+                    eprintln!("{} left", known.len());
+                    Ok(0)
+                }
+                other => Err(format!("unknown lesson command `{other}`: use add, list or remove")),
+            }
         }
         "help" | "--help" | "-h" => {
             println!("{USAGE}");

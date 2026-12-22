@@ -836,3 +836,102 @@ main {
 #setup-note:hover {
   background: var(--hover);
 }
+
+/* Lessons for a project's workers */
+
+#lessons {
+  width: min(560px, calc(100vw - 80px));
+  max-height: calc(100vh - 80px);
+  padding: 16px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--bar);
+  color: var(--text);
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+#lessons[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+#lessons::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+
+#lessons h2 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+
+#lessons p {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+#lessons .error {
+  color: var(--bad);
+}
+
+#lessons .error:empty {
+  display: none;
+}
+
+#lessons ul {
+  flex: 1;
+  min-height: 0;
+  margin: 0 0 10px;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+#lessons ul:empty {
+  display: none;
+}
+
+#lessons li {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+#lessons textarea {
+  flex: 1;
+  box-sizing: border-box;
+  padding: 5px 7px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  outline: none;
+  resize: vertical;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+
+#lessons textarea:focus {
+  border-color: var(--you);
+}
+
+#lessons .remove {
+  border: none;
+  color: var(--muted);
+}
+
+#lessons .actions {
+  display: flex;
+  gap: 8px;
+}
+
+#lessons .gap {
+  flex: 1;
+}
+
+#lessons .primary {
+  border-color: var(--you);
+  color: var(--you);
+}

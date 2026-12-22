@@ -122,6 +122,22 @@ paddock close [--remove-worktree] ID...
 
 Build tools that keep a cache in your home folder need it allowed, for example `--allow-write ~/.cargo`. This is Claude Code's sandbox, not a container: it limits accidents, and Claude Code's documentation says it is not a security boundary.
 
+### Lessons from workers
+
+A coordinator can learn from what its workers got wrong, so the next worker starts better informed.
+
+- **Evidence.** `paddock review ID` reads a worker's transcript and prints what its final message leaves out:
+  prompts it needed after its task, actions you declined, commands that kept failing, time and tokens. Every
+  worker is also asked to end its report with a "Friction" section.
+- **Lessons.** The coordinator records what would have prevented the trouble with `paddock lesson add "…"`.
+  Lessons are one line each in `.paddock/lessons.md` at the top of the repository: a plain file you can read,
+  edit and commit, so it follows the repository to other machines.
+- **Passed on.** `paddock spawn` gives the 15 most recent lessons to each new worker (`--no-lessons` skips
+  this), and the `paddock-workers` skill has the coordinator read them before writing a handoff.
+- **Yours to edit.** Hover a project's header in the sidebar and click ≡ to change or remove its lessons.
+
+Nothing is retrained: lessons are instructions, and a wrong one stops applying as soon as you remove it.
+
 ## How it works
 
 ```

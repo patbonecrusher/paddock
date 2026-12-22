@@ -1134,6 +1134,86 @@ function renameProject(key: string, label: HTMLElement) {
 /** One header per project, made once and reused. */
 const headers = new Map<string, { item: HTMLElement; name: HTMLElement; count: HTMLElement }>();
 
+/** Shows the lessons kept for a project's workers, to edit, add to or remove. */
+async function editLessons(key: string) {
+  let lessons: string[];
+  try {
+    lessons = await invoke<string[]>("lessons_read", { project: key });
+  } catch (err) {
+    lastError = String(err);
+    renderStatus();
+    return;
+  }
+  document.getElementById("lessons")?.remove();
+  const dialog = document.createElement("dialog");
+  dialog.id = "lessons";
+  const title = el("h2", "");
+  title.textContent = `Lessons · ${projectName(key)}`;
+  const about = el("p", "about");
+  about.textContent =
+    "What earlier workers got wrong or were missing. Each new worker in this project is given the most recent ones. Kept in .paddock/lessons.md.";
+  const list = el("ul", "");
+  const none = el("p", "none");
+  none.textContent = "No lessons yet. The coordinator adds them as workers finish.";
+  const error = el("p", "error");
+  const add = el("button", "add");
+  const cancel = el("button", "");
+  const save = el("button", "primary");
+  for (const button of [add, cancel, save]) button.type = "button";
+  add.textContent = "Add a lesson";
+  cancel.textContent = "Cancel";
+  save.textContent = "Save";
+  const actions = el("div", "actions");
+  actions.append(add, el("span", "gap"), cancel, save);
+
+  const line = (text: string) => {
+    const item = el("li", "");
+    const field = document.createElement("textarea");
+    field.rows = 2;
+    field.spellcheck = false;
+    field.value = text;
+    const remove = el("button", "remove");
+    remove.type = "button";
+    remove.textContent = "×";
+    remove.title = "Remove this lesson";
+    remove.addEventListener("click", () => {
+      item.remove();
+      none.hidden = list.children.length > 0;
+    });
+    item.append(field, remove);
+    list.append(item);
+    none.hidden = true;
+    return field;
+  };
+  lessons.forEach(line);
+  none.hidden = lessons.length > 0;
+
+  const close = () => {
+    dialog.close();
+    dialog.remove();
+    focusActive();
+  };
+  add.addEventListener("click", () => line("").focus());
+  cancel.addEventListener("click", close);
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    close();
+  });
+  // Keep the app's shortcuts and the terminal out of it.
+  dialog.addEventListener("keydown", (event) => event.stopPropagation());
+  save.addEventListener("click", () => {
+    const kept = [...list.querySelectorAll("textarea")]
+      .map((field) => field.value.replace(/\s+/g, " ").trim())
+      .filter((text) => text !== "");
+    invoke("lessons_write", { project: key, lessons: kept }).then(close, (err) => {
+      error.textContent = String(err);
+    });
+  });
+  dialog.append(title, about, list, none, error, actions);
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 function projectHeader(key: string) {
   let header = headers.get(key);
   if (!header) {
@@ -1145,6 +1225,18 @@ function projectHeader(key: string) {
     rename.textContent = "✎";
     rename.title = "Rename this project";
     item.append(el("span", "chevron"), name, rename, count);
+    // Lessons belong to a repository, so "Other" has none.
+    if (key !== "") {
+      const lessons = el("button", "rename lessons");
+      lessons.type = "button";
+      lessons.textContent = "≡";
+      lessons.title = "Lessons for this project's workers";
+      rename.after(lessons);
+      lessons.addEventListener("click", (event) => {
+        event.stopPropagation();
+        void editLessons(key);
+      });
+    }
     rename.addEventListener("click", (event) => {
       event.stopPropagation();
       renameProject(key, name);

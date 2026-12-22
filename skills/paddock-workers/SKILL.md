@@ -47,6 +47,14 @@ paddock list
 # Send a follow-up prompt to a worker, then wait again for the new answer.
 paddock send "$id" "Also cover the error paths."
 
+# See what went on in a worker's run, beyond its final message.
+paddock review "$id"
+
+# Lessons for this project's future workers (see "Learning from workers").
+paddock lesson list
+paddock lesson add "One rule, in one sentence."
+paddock lesson remove 3
+
 # Remove a worker when it is no longer needed.
 paddock close "$id"
 paddock close --remove-worktree "$id"   # and its worktree, if it has no uncommitted work
@@ -82,6 +90,36 @@ it its own worktree and worker:
 5. Only when the user says the work is finished with (merged or abandoned):
    `paddock close --remove-worktree "$id"`. It refuses if the worktree has
    uncommitted work, and never deletes the branch.
+
+## Learning from workers
+
+Each project keeps lessons: short rules that earlier workers' mistakes
+taught, one per line in `.paddock/lessons.md` at the top of the repository.
+`paddock spawn` gives the recent ones to every new worker and asks it to end
+its report with a "Friction" section. Your part:
+
+1. **Before writing a task or handoff**, run `paddock lesson list` and write
+   the task so those problems do not come up again.
+2. **When a worker finishes**, before closing it, run `paddock review "$id"`
+   and read its Friction section. Look for what cost time or needed the
+   user: prompts after the task, declined actions, the same command failing
+   repeatedly, a wrong assumption.
+3. **Record what would have prevented it** with `paddock lesson add`, as a
+   rule a future worker or handoff can follow: name the command, file or
+   constraint ("Run `make test-unit`; `make test` needs a database workers
+   do not have"). Only lessons that will apply again in this project: not
+   one-off facts about a ticket, not praise, not what went fine. Most runs
+   teach nothing; add nothing then.
+4. **Keep the list short.** Only the 15 most recent reach workers. When a new
+   lesson replaces or sharpens an old one, remove the old one. If the same
+   lesson keeps coming back, tell the user the repository needs fixing (its
+   `CLAUDE.md`, a script, a test setup) instead.
+5. **Tell the user** which lessons you added or removed, in one line each.
+   They can edit the list from the project's header in the Paddock sidebar,
+   and the file is theirs to commit.
+
+`paddock spawn --no-lessons` starts a worker without any of this, for a task
+where the lessons would mislead.
 
 ## How to work with them
 

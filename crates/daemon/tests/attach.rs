@@ -545,6 +545,12 @@ fn a_worker_can_get_its_own_worktree_and_handoff() {
         )
     };
 
+    // A lesson from an earlier worker, kept in the repository.
+    let (code, _, err) = paddock(&["lesson", "add", "Never paint it red."]);
+    assert_eq!(code, Some(0), "{err}");
+    let kept = std::fs::read_to_string(repo.join(".paddock/lessons.md")).unwrap();
+    assert!(kept.contains("\n- Never paint it red.\n"), "{kept}");
+
     let (code, out, err) = paddock(&[
         "spawn",
         "--worktree",
@@ -580,7 +586,10 @@ fn a_worker_can_get_its_own_worktree_and_handoff() {
     assert_eq!(coordinator.project.as_deref(), Some(project));
     let mut term = env.connect();
     attach(&mut term, &worker);
-    read_until(&mut term, "task-received: Read handoff.md");
+    // The new worker is also given the lesson and asked what slowed it down.
+    let seen = read_until(&mut term, "Friction");
+    assert!(seen.contains("task-received: Read handoff.md"), "{seen}");
+    assert!(seen.contains("- Never paint it red."), "{seen}");
 
     // Asking again for the same branch reuses the worktree.
     // Sandboxed, it may also write the repository's git data, to commit.
