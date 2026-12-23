@@ -57,6 +57,8 @@ place of ⌘, and Ctrl+Shift+Alt+D splits down.
 
 ## Setting up Claude Code
 
+The text of everything else (sidebar, status bar, dialogs) has its own size in Settings > Interface.
+
 Two optional pieces make Paddock more useful. Both ship inside the app, and Settings > Setup installs either with
 one click (for the hook it adds the four entries below to `~/.claude/settings.json`, keeping a copy of the file as
 `settings.json.paddock-backup`). The steps by hand:
@@ -112,7 +114,7 @@ the sessions come back in their folders with their scrollback, and Claude Code c
 paddock spawn [--name NAME] [--cwd DIR] TASK [-- CLAUDE_ARGS...]
 paddock spawn --worktree BRANCH [--base REF] [--handoff FILE] [TASK]
 paddock spawn --sandbox [--allow-write DIR]... (with either form above)
-paddock wait ID... [--timeout SECONDS]     wait for workers, print their final messages
+paddock wait ID... [--timeout SECONDS]     wait for workers, print their final messages and run summaries
 paddock status ID...
 paddock send ID MESSAGE                    type a follow-up into a worker
 paddock list [--all]

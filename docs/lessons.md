@@ -24,7 +24,8 @@ workers. Remove the line and it stops applying.
    section headed "Friction" (what slowed it down, went wrong, or was missing
    or mistaken in its instructions).
 2. **The coordinator looks at the evidence.** When the worker finishes,
-   `paddock review ID` prints what happened in the run, including the detours
+   `paddock wait` prints, under the report, what happened in the run (`paddock
+   review ID` prints it again), including the detours
    a final report tends to leave out.
 3. **The coordinator records lessons.** Anything that would have prevented the
    trouble, and will apply again, goes in with `paddock lesson add`.
@@ -148,7 +149,7 @@ project's lessons; change the text, remove one with ×, add one, then Save.
 The `paddock-workers` skill tells a coordinator to:
 
 1. Run `paddock lesson list` before writing a task or handoff.
-2. Run `paddock review` and read the Friction section when a worker finishes.
+2. Read the Friction section and the run summary under it when a worker finishes.
 3. Add a lesson only when it would have prevented a problem and will apply
    again in this project: not one-off facts about a ticket, and nothing when
    the run went fine.

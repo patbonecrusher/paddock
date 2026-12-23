@@ -12,6 +12,8 @@ export interface Settings {
   /** Terminal text size in pixels. */
   fontSize: number;
   cursorBlink: boolean;
+  /** Text size of everything but the terminals, in pixels: sidebar, status bar, dialogs. */
+  uiFontSize: number;
   /** Lines of history each terminal keeps. */
   scrollback: number;
   /** Notify when a session asks a question or needs permission. */
@@ -25,6 +27,8 @@ export interface Settings {
 }
 
 export const FONT_SIZE_DEFAULT = 13;
+/** The size the interface is drawn for; other sizes scale it. */
+export const UI_FONT_SIZE_DEFAULT = 12;
 // Nerd Font fallbacks cover the icon glyphs that prompt themes use.
 export const FONT_FAMILY_DEFAULT =
   '"SF Mono", Menlo, "MesloLGS NF", "MesloLGL Nerd Font Mono", "Hack Nerd Font Mono", "Symbols Nerd Font Mono", monospace';
@@ -34,6 +38,7 @@ export const DEFAULTS: Settings = {
   fontFamily: "",
   fontSize: FONT_SIZE_DEFAULT,
   cursorBlink: true,
+  uiFontSize: UI_FONT_SIZE_DEFAULT,
   scrollback: 10000,
   notifyAsking: true,
   notifyFinished: true,
@@ -55,6 +60,7 @@ export function normalize(raw: unknown): Settings {
     fontFamily: typeof r.fontFamily === "string" ? r.fontFamily.trim() : DEFAULTS.fontFamily,
     fontSize: clamp(r.fontSize, 8, 32, DEFAULTS.fontSize),
     cursorBlink: flag(r.cursorBlink, DEFAULTS.cursorBlink),
+    uiFontSize: clamp(r.uiFontSize, 10, 20, DEFAULTS.uiFontSize),
     scrollback: clamp(r.scrollback, 100, 200000, DEFAULTS.scrollback),
     notifyAsking: flag(r.notifyAsking, DEFAULTS.notifyAsking),
     notifyFinished: flag(r.notifyFinished, DEFAULTS.notifyFinished),

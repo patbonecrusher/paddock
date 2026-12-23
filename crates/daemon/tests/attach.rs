@@ -609,7 +609,11 @@ fn a_worker_can_get_its_own_worktree_and_handoff() {
     assert!(seen.contains(r#"settings-received: {"sandbox":{"#), "{seen}");
     assert!(seen.contains(r#""allowUnsandboxedCommands":false"#), "{seen}");
     assert!(seen.contains(r#""enabled":true"#), "{seen}");
-    assert!(seen.contains(r#"repo/.git"]"#), "{seen}");
+    assert!(seen.contains(r#"repo/.git""#), "{seen}");
+    // zsh's here-document files, which the sandbox would otherwise refuse.
+    if cfg!(target_os = "macos") {
+        assert!(seen.contains(r#""/tmp/zsh*""#), "{seen}");
+    }
     assert!(seen.contains("mode-received: acceptEdits"), "{seen}");
 
     // Uncommitted work keeps the worktree; a clean one is removed with its worker.

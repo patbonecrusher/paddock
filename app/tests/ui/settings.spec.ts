@@ -316,6 +316,7 @@ test.describe("general", () => {
     await expect(page.locator("#fontFamily")).toHaveValue("");
     await expect(page.locator("#fontSize")).toHaveValue("13");
     await expect(page.locator("#scrollback")).toHaveValue("10000");
+    await expect(page.locator("#uiFontSize")).toHaveValue("12");
     for (const id of ["cursorBlink", "notifyAsking", "notifyFinished", "contextLine"]) {
       await expect(page.locator(`#${id}`)).toBeChecked();
     }
@@ -338,6 +339,10 @@ test.describe("general", () => {
     expect(await daemon.savedSettings()).toMatchObject({ fontSize: 18, cursorBlink: true });
     await page.locator("#contextLine").uncheck();
     expect(await daemon.savedSettings()).toMatchObject({ contextLine: false });
+    await page.locator("#uiFontSize").fill("16");
+    expect(await daemon.savedSettings()).toMatchObject({ uiFontSize: 16, fontSize: 18 });
+    await page.locator("#uiFontSize").fill("40");
+    expect((await daemon.savedSettings())?.uiFontSize).toBe(20);
     await page.locator("#fontFamily").fill("  Fira Code ");
     expect(await daemon.savedSettings()).toMatchObject({ fontFamily: "Fira Code" });
   });
@@ -370,6 +375,7 @@ test.describe("general", () => {
       fontFamily: "",
       fontSize: 13,
       cursorBlink: true,
+      uiFontSize: 12,
       scrollback: 10000,
       notifyAsking: true,
       notifyFinished: true,

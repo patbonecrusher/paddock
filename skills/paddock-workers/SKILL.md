@@ -36,7 +36,8 @@ paddock spawn --name docs --cwd /path/to/repo "Task..." -- --model sonnet
 # --allow-write DIR), and it works there without asking for permission.
 paddock spawn --sandbox --allow-write ~/.cargo --worktree PROJ-123-slug "Task..."
 
-# Wait for workers to finish their turn and print each one's final message.
+# Wait for workers to finish their turn and print each one's final message,
+# followed by a few lines on what went on in its run.
 # Exits 2 on timeout (default 540 seconds); just run it again.
 paddock wait "$id"            # or several ids: paddock wait $a $b $c
 
@@ -100,8 +101,9 @@ its report with a "Friction" section. Your part:
 
 1. **Before writing a task or handoff**, run `paddock lesson list` and write
    the task so those problems do not come up again.
-2. **When a worker finishes**, before closing it, run `paddock review "$id"`
-   and read its Friction section. Look for what cost time or needed the
+2. **When a worker finishes**, before closing it, read its Friction section
+   and the run summary `paddock wait` prints under its report (`paddock
+   review "$id"` prints it again). Look for what cost time or needed the
    user: prompts after the task, declined actions, the same command failing
    repeatedly, a wrong assumption.
 3. **Record what would have prevented it** with `paddock lesson add`, as a

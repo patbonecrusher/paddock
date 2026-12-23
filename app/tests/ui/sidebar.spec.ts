@@ -15,6 +15,7 @@ import {
   shownIds,
   test,
   type SessionInfo,
+  expectFilled,
 } from "./harness";
 
 const GAMMA = `${HOME}/projects/gamma`;
@@ -433,6 +434,33 @@ test.describe("session rows", () => {
     await daemon.emit("settings", { contextLine: false });
     await expect(row(page, "roomy").locator(".gauge")).toBeHidden();
     await expect(row(page, "roomy").locator(".meta")).toBeVisible();
+  });
+
+  test("the interface's text size scales everything but the terminals", async ({ page }) => {
+    const daemon = await openMain(page, { sessions: [shell("a", { name: "one" })] });
+    const sizes = () =>
+      page.evaluate(() => ({
+        title: document.querySelector<HTMLElement>("#sessions .session .title")!.getBoundingClientRect().height,
+        sidebar: document.querySelector<HTMLElement>("#sidebar")!.getBoundingClientRect().width,
+        status: document.querySelector<HTMLElement>("#status")!.getBoundingClientRect().height,
+        cell: document.querySelector<HTMLElement>(".xterm-rows > div")!.getBoundingClientRect().height,
+        right: document.querySelector<HTMLElement>("#terminals")!.getBoundingClientRect().right,
+      }));
+    const before = await sizes();
+    await daemon.emit("settings", { uiFontSize: 18 });
+    // Within a pixel: borders are rounded to whole pixels.
+    const near = (got: number, want: number) => Math.abs(got - want) <= 1;
+    await expect.poll(async () => near((await sizes()).sidebar, before.sidebar * 1.5)).toBe(true);
+    const after = await sizes();
+    expect(near(after.title, before.title * 1.5), `${after.title}`).toBe(true);
+    expect(near(after.status, before.status * 1.5), `${after.status}`).toBe(true);
+    // The terminal's text is its own setting, and it still ends at the window's edge.
+    expect(after.cell).toBeCloseTo(before.cell, 1);
+    expect(after.right).toBeCloseTo(before.right, 0);
+    await expectFilled(page);
+
+    await daemon.emit("settings", { uiFontSize: 12 });
+    await expect.poll(async () => near((await sizes()).sidebar, before.sidebar)).toBe(true);
   });
 
   test("clicking a row shows its session, and the choice is remembered", async ({ page }) => {

@@ -29,6 +29,16 @@ body {
   display: flex;
 }
 
+/* The interface's text size (Settings > Interface): everything but the
+   terminals is scaled as a whole. */
+#sidebar,
+#status,
+#feed,
+#empty,
+dialog {
+  zoom: var(--ui-zoom, 1);
+}
+
 button {
   font: inherit;
   color: var(--text);
@@ -845,8 +855,8 @@ main {
 /* Lessons for a project's workers */
 
 #lessons {
-  width: min(560px, calc(100vw - 80px));
-  max-height: calc(100vh - 80px);
+  width: min(560px, calc((100vw - 80px) / var(--ui-zoom, 1)));
+  max-height: calc((100vh - 80px) / var(--ui-zoom, 1));
   padding: 16px;
   border: 1px solid var(--edge);
   border-radius: 10px;
@@ -952,8 +962,8 @@ main {
 }
 
 #changes {
-  width: min(1100px, calc(100vw - 60px));
-  height: calc(100vh - 60px);
+  width: min(1100px, calc((100vw - 60px) / var(--ui-zoom, 1)));
+  height: calc((100vh - 60px) / var(--ui-zoom, 1));
   box-sizing: border-box;
   padding: 16px;
   border: 1px solid var(--edge);

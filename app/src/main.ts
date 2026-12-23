@@ -146,13 +146,16 @@ let home = "";
 const THEME_KEY = "paddock.theme";
 /** Where the text size was kept before there was a Settings window. */
 const FONT_KEY = "paddock.font-size";
+const UI_FONT_KEY = "paddock.ui-font-size";
 /** What the Settings window edits. Until the saved ones arrive: the defaults. */
 let settings: Settings = {
   ...DEFAULTS,
   // Remembered here too, so the window opens in its colours straight away.
   theme: localStorage.getItem(THEME_KEY) ?? DEFAULTS.theme,
   fontSize: Math.max(8, Math.min(32, Number(localStorage.getItem(FONT_KEY)) || DEFAULTS.fontSize)),
+  uiFontSize: Math.max(10, Math.min(20, Number(localStorage.getItem(UI_FONT_KEY)) || DEFAULTS.uiFontSize)),
 };
+document.documentElement.style.setProperty("--ui-zoom", String(settings.uiFontSize / DEFAULTS.uiFontSize));
 
 /** Zooms the terminal text in (+1), out (-1) or back to the default size (0). */
 function zoom(step: number) {
@@ -166,6 +169,9 @@ let theme = applyTheme(settings.theme);
 function applySettings(next: Settings) {
   settings = next;
   localStorage.setItem(THEME_KEY, settings.theme);
+  localStorage.setItem(UI_FONT_KEY, String(settings.uiFontSize));
+  // Everything around the terminals is scaled as a whole; they keep their own size.
+  document.documentElement.style.setProperty("--ui-zoom", String(settings.uiFontSize / DEFAULTS.uiFontSize));
   theme = applyTheme(settings.theme);
   for (const pane of panes.values()) {
     pane.term.options.theme = theme.term;

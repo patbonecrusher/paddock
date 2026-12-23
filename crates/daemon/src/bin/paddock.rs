@@ -36,7 +36,8 @@ paddock: workers for Paddock
       commit.
   paddock wait ID... [--timeout SECONDS]
       Wait until each worker has finished its turn, then print its final
-      message. Default timeout 540; exits 2 if any is still working.
+      message and what went on in its run (as `paddock review` does).
+      Default timeout 540; exits 2 if any is still working.
   paddock status ID...
       Print each worker's state, and its final message if it has one.
   paddock send ID MESSAGE
@@ -129,6 +130,23 @@ fn status(
             _ => {}
         }
     }
+}
+
+/// What went on in the run of the Claude Code in session `id`, from its transcript.
+fn run_of(all: &[SessionInfo], id: &str) -> Result<String, String> {
+    let conversation = all
+        .iter()
+        .find(|s| s.id == id)
+        .ok_or_else(|| "no such session".to_string())?
+        .claude
+        .as_ref()
+        .map(|c| c.session_id.clone())
+        .ok_or_else(|| "Claude Code is not running in it".to_string())?;
+    let path = review::transcript(&claude_dir(), &conversation)
+        .ok_or_else(|| "its transcript was not found".to_string())?;
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    Ok(review::render(&review::review(&text)))
 }
 
 fn sessions(stream: &mut UnixStream) -> Result<Vec<SessionInfo>, String> {
@@ -294,6 +312,13 @@ fn sandbox_args(dir: &Path, allow_write: &[String]) -> Result<Vec<String>, Strin
             writable.push(common.to_string_lossy().into_owned());
         }
     }
+    // zsh keeps the text of a here-document in a file named /tmp/zshXXXXXX,
+    // whatever TMPDIR says, and the sandbox does not let commands write in
+    // /tmp: without this every `<<EOF` in a worker fails.
+    if cfg!(target_os = "macos") {
+        writable.push("/tmp/zsh*".into());
+        writable.push("/private/tmp/zsh*".into());
+    }
     let settings = serde_json::json!({
         "sandbox": {
             "enabled": true,
@@ -440,6 +465,14 @@ fn run(args: &[String]) -> Result<i32, String> {
                     };
                     if matches!(state.as_str(), "done" | "exited" | "stopped" | "gone") {
                         print_worker(&id, &state, report.as_deref(), None);
+                        // The coordinator reads this without having to ask:
+                        // it is what lessons are made from.
+                        if state == "done" {
+                            let run = sessions(&mut stream).and_then(|all| run_of(&all, &id));
+                            if let Ok(run) = run {
+                                println!("-- the run of {id} (`paddock review`) --\n{run}");
+                            }
+                        }
                     } else {
                         still.push(id);
                     }
@@ -584,26 +617,9 @@ fn run(args: &[String]) -> Result<i32, String> {
             let mut code = 0;
             for id in &rest {
                 println!("== worker {id} ==");
-                let found = all
-                    .iter()
-                    .find(|s| &s.id == id)
-                    .ok_or_else(|| "no such session".to_string())
-                    .and_then(|s| {
-                        s.claude
-                            .as_ref()
-                            .map(|c| c.session_id.clone())
-                            .ok_or_else(|| "Claude Code is not running in it".to_string())
-                    })
-                    .and_then(|conversation| {
-                        review::transcript(&claude_dir(), &conversation)
-                            .ok_or_else(|| "its transcript was not found".to_string())
-                    })
-                    .and_then(|path| {
-                        std::fs::read_to_string(&path)
-                            .map_err(|e| format!("cannot read {}: {e}", path.display()))
-                    });
+                let found = run_of(&all, id);
                 match found {
-                    Ok(text) => println!("{}", review::render(&review::review(&text))),
+                    Ok(text) => println!("{text}"),
                     Err(e) => {
                         println!("no review: {e}\n");
                         code = 1;

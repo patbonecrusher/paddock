@@ -7,7 +7,7 @@ import { DEFAULTS, loadSettings, normalize, onSettings, saveSettings, type Setti
 import { SYSTEM, THEMES, applyTheme, onSystemAppearance, resolveTheme, type Theme } from "./themes";
 
 const texts = ["fontFamily"] as const;
-const numbers = ["fontSize", "scrollback"] as const;
+const numbers = ["fontSize", "scrollback", "uiFontSize"] as const;
 const checks = ["cursorBlink", "notifyAsking", "notifyFinished", "contextLine"] as const;
 const input = (id: string) => document.getElementById(id) as HTMLInputElement;
 
