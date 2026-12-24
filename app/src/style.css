@@ -615,6 +615,60 @@ main {
   display: none;
 }
 
+/* Moving a terminal by its grip. There is nowhere to move a session's only
+   terminal, and none in sight to move a zoomed one to. */
+.tools button.grip {
+  cursor: grab;
+  touch-action: none;
+}
+
+.view:not(.multi) .tools .grip,
+.view.zoomed .tools .grip {
+  display: none;
+}
+
+.view.moving {
+  cursor: grabbing;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* The terminals hear nothing of the pointer during the drag. */
+.view.moving .pane {
+  pointer-events: none;
+}
+
+.view.moving .cell.moved > .pane {
+  opacity: 0.45;
+}
+
+/* Where the terminal would land: a half of the one under the pointer, or
+   all of it when the two would change places. */
+.drop {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  border: 2px solid var(--you);
+  background: color-mix(in srgb, var(--you) 22%, transparent);
+  pointer-events: none;
+}
+
+.drop[data-zone="left"] {
+  right: 50%;
+}
+
+.drop[data-zone="right"] {
+  left: 50%;
+}
+
+.drop[data-zone="top"] {
+  bottom: 50%;
+}
+
+.drop[data-zone="bottom"] {
+  top: 50%;
+}
+
 #empty {
   height: 100%;
   display: flex;

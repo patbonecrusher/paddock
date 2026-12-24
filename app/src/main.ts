@@ -391,6 +391,110 @@ function place(node: Layout, target: string, id: string, dir: "row" | "col"): La
   return node;
 }
 
+type Zone = "left" | "right" | "top" | "bottom" | "center";
+type Side = Exclude<Zone, "center">;
+
+/** The arrangement with terminals `a` and `b` in each other's places. The
+ *  sizes belong to the places, so they stay where they are. */
+function swapPanes(layout: Layout, a: string, b: string): Layout {
+  const all = leaves(layout);
+  if (a === b || !all.includes(a) || !all.includes(b)) return layout;
+  const swap = (node: Layout): Layout =>
+    "leaf" in node
+      ? { leaf: node.leaf === a ? b : node.leaf === b ? a : node.leaf }
+      : { dir: node.dir, kids: node.kids.map(swap), sizes: [...node.sizes] };
+  return swap(layout);
+}
+
+/** The arrangement with terminal `id` added before or after `target`, taking
+ *  half of its space, as place() does for a new terminal. */
+function beside(node: Layout, target: string, id: string, dir: "row" | "col", before: boolean): Layout {
+  if ("leaf" in node) {
+    if (node.leaf !== target) return node;
+    return { dir, kids: before ? [{ leaf: id }, node] : [node, { leaf: id }], sizes: [1, 1] };
+  }
+  const at = node.kids.findIndex((kid) => "leaf" in kid && kid.leaf === target);
+  if (at < 0 || node.dir !== dir) {
+    return { dir: node.dir, kids: node.kids.map((kid) => beside(kid, target, id, dir, before)), sizes: [...node.sizes] };
+  }
+  const kids = [...node.kids];
+  const sizes = [...node.sizes];
+  const half = sizes[at] / 2;
+  sizes[at] = half;
+  kids.splice(before ? at : at + 1, 0, { leaf: id });
+  sizes.splice(at, 0, half);
+  return { dir: node.dir, kids, sizes: fill(sizes) };
+}
+
+/** The arrangement after dropping terminal `id` on `target`: on a side, it
+ *  leaves its place and goes to that side of the target; on the centre, the
+ *  two change places. The same arrangement when there is nothing to do. */
+function movePane(layout: Layout, id: string, target: string, zone: Zone): Layout {
+  const all = leaves(layout);
+  if (id === target || !all.includes(id) || !all.includes(target)) return layout;
+  if (zone === "center") return swapPanes(layout, id, target);
+  // A copy, since prune() changes the tree it is given.
+  const copy: Layout = JSON.parse(JSON.stringify(layout));
+  const rest = prune(copy, new Set(all.filter((leaf) => leaf !== id)));
+  if (!rest) return layout;
+  const across = zone === "left" || zone === "right";
+  return beside(rest, target, id, across ? "row" : "col", zone === "left" || zone === "top");
+}
+
+/** Which part of a box a point is in: a side when within a quarter of that
+ *  edge (the nearest one, in a corner), or else the centre. */
+function zoneAt(box: { left: number; top: number; width: number; height: number }, x: number, y: number): Zone {
+  const fx = (x - box.left) / box.width;
+  const fy = (y - box.top) / box.height;
+  const edges: [number, Side][] = [
+    [fx, "left"],
+    [1 - fx, "right"],
+    [fy, "top"],
+    [1 - fy, "bottom"],
+  ];
+  const [least, side] = edges.reduce((a, b) => (b[0] < a[0] ? b : a));
+  return least < 0.25 ? side : "center";
+}
+
+interface Edges {
+  id: string;
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** The terminal next to `id` on one side, going by where they are on screen:
+ *  the nearest one beyond that edge that it shares part of the edge with,
+ *  and of several, the one sharing the most. */
+function neighbour(boxes: Edges[], id: string, side: Side): string | null {
+  const me = boxes.find((box) => box.id === id);
+  if (!me) return null;
+  const across = side === "left" || side === "right";
+  let best: string | null = null;
+  let bestGap = Infinity;
+  let bestShared = 0;
+  for (const box of boxes) {
+    if (box.id === id) continue;
+    const gap =
+      side === "left" ? me.left - box.right
+      : side === "right" ? box.left - me.right
+      : side === "top" ? me.top - box.bottom
+      : box.top - me.bottom;
+    const shared = across
+      ? Math.min(me.bottom, box.bottom) - Math.max(me.top, box.top)
+      : Math.min(me.right, box.right) - Math.max(me.left, box.left);
+    // A pixel of slack: boxes are not on whole pixels.
+    if (gap < -1 || shared <= 1) continue;
+    if (gap < bestGap - 1 || (gap <= bestGap + 1 && shared > bestShared)) {
+      best = box.id;
+      bestGap = gap;
+      bestShared = shared;
+    }
+  }
+  return best;
+}
+
 /** Brings every arrangement in line with the terminals that exist. Returns
  *  true when a split that was asked for has just been placed. */
 function reconcile(): boolean {
@@ -469,7 +573,7 @@ function toggleZoom(host = activeId, id = host ? focusedPane(host) : null) {
   if (host === activeId) focusActive();
 }
 
-/** A terminal's hover buttons: zoom, split right, split down, close. */
+/** A terminal's hover buttons: move, zoom, split right, split down, close. */
 function paneTools(host: string, id: string): HTMLElement {
   const tools = el("div", "tools");
   const button = (label: string, title: string, className: string, act: (b: HTMLButtonElement) => void) => {
@@ -486,6 +590,10 @@ function paneTools(host: string, id: string): HTMLElement {
     tools.append(b);
     return b;
   };
+  // Moved by pressing on the grip and dragging; a click alone does nothing.
+  button("⠿", "Drag to move this terminal", "grip", () => {}).addEventListener("pointerdown", (down) =>
+    startMove(host, id, down),
+  );
   button("⤢", isMac ? "Zoom this terminal, or put it back (⇧⌘↩)" : "Zoom this terminal, or put it back (Ctrl+Shift+Enter)", "z", () =>
     toggleZoom(host, id),
   );
@@ -664,6 +772,106 @@ function split(dir: "row" | "col", host = activeId, target = host ? focusedPane(
     pendingSplit = null;
     complain(err);
   });
+}
+
+/** Shows and saves a session's terminals rearranged, with the keyboard in
+ *  terminal `id`. The terminals themselves are only put in other cells. */
+function rearrange(host: string, tree: Layout, id: string) {
+  if ("leaf" in tree || JSON.stringify(tree) === JSON.stringify(layoutOf(host))) return;
+  layouts[host] = tree;
+  saveLayouts();
+  focused.set(host, id);
+  if (host === activeId) showActive(true);
+  else syncView(host);
+}
+
+/** Changes places between the terminal with the keyboard and the one next
+ *  to it on a side, if there is one. Not while a terminal is zoomed: the
+ *  others are out of sight. */
+function moveFocused(side: Side) {
+  const host = activeId;
+  const view = host ? views.get(host) : undefined;
+  if (!host || !view || zoomed.has(host)) return;
+  const id = focusedPane(host);
+  const boxes = [...view.querySelectorAll<HTMLElement>(".cell")].map((cell) => {
+    const r = cell.getBoundingClientRect();
+    return { id: cell.dataset.id!, left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+  });
+  const other = neighbour(boxes, id, side);
+  if (other) rearrange(host, swapPanes(layoutOf(host), id, other), id);
+}
+
+/** Follows a drag that started on a terminal's grip: shows where it would
+ *  land, and on release moves it there. Esc, or letting go anywhere that is
+ *  not another terminal, leaves everything as it was. */
+function startMove(host: string, id: string, down: PointerEvent) {
+  const view = views.get(host);
+  const grip = down.currentTarget as HTMLElement;
+  if (!view || down.button !== 0 || zoomed.has(host) || view.classList.contains("moving")) return;
+  // No text selection, and no mouse events made from this pointer's: a
+  // program in a terminal may have asked to be told about the mouse.
+  down.preventDefault();
+  grip.setPointerCapture(down.pointerId);
+  view.classList.add("moving");
+  const mark = el("div", "drop");
+  let aim: { target: string; zone: Zone } | null = null;
+  for (const cell of view.querySelectorAll<HTMLElement>(".cell")) {
+    cell.classList.toggle("moved", cell.dataset.id === id);
+  }
+
+  // By the cells' boxes: the element under the pointer would be the grip,
+  // which has the pointer for itself until the drag ends.
+  const point = (event: PointerEvent) => {
+    aim = null;
+    for (const cell of view.querySelectorAll<HTMLElement>(".cell")) {
+      const r = cell.getBoundingClientRect();
+      if (event.clientX < r.left || event.clientX >= r.right || event.clientY < r.top || event.clientY >= r.bottom) {
+        continue;
+      }
+      if (cell.dataset.id !== id) {
+        aim = { target: cell.dataset.id!, zone: zoneAt(r, event.clientX, event.clientY) };
+        mark.dataset.zone = aim.zone;
+        if (mark.parentElement !== cell) cell.append(mark);
+      }
+      break;
+    }
+    if (!aim) mark.remove();
+  };
+  const end = (drop: boolean) => {
+    window.removeEventListener("pointermove", point, true);
+    window.removeEventListener("pointerup", up, true);
+    window.removeEventListener("pointercancel", cancel, true);
+    window.removeEventListener("blur", cancel);
+    window.removeEventListener("keydown", key, true);
+    if (grip.hasPointerCapture(down.pointerId)) grip.releasePointerCapture(down.pointerId);
+    mark.remove();
+    view.classList.remove("moving");
+    for (const cell of view.querySelectorAll(".cell.moved")) cell.classList.remove("moved");
+    const before = layoutOf(host);
+    const after = drop && aim ? movePane(before, id, aim.target, aim.zone) : before;
+    if (after !== before) rearrange(host, after, id);
+    // Pressing on the grip marked its terminal; the keyboard goes with the mark.
+    if (host === activeId) focusActive();
+  };
+  const up = (event: PointerEvent) => {
+    point(event);
+    end(true);
+  };
+  const cancel = () => end(false);
+  const key = (event: KeyboardEvent) => {
+    if (event.key !== "Escape") return;
+    // This Esc is for the drag, not for the terminal.
+    event.preventDefault();
+    event.stopPropagation();
+    end(false);
+  };
+  // On the window: they still arrive if the view is rebuilt under the drag
+  // (a terminal closing) and the grip, with its hold on the pointer, is gone.
+  window.addEventListener("pointermove", point, true);
+  window.addEventListener("pointerup", up, true);
+  window.addEventListener("pointercancel", cancel, true);
+  window.addEventListener("blur", cancel);
+  window.addEventListener("keydown", key, true);
 }
 
 /** How deep each session sits under the one that spawned it. */
@@ -1878,6 +2086,17 @@ function shortcut(event: KeyboardEvent): boolean {
     : event.ctrlKey && event.shiftKey && !event.metaKey;
 }
 
+/** The side a key press asks to move the focused terminal to: ⌥⌘ with an
+ *  arrow on macOS, Ctrl+Alt+Shift with an arrow elsewhere. */
+function moveKey(event: KeyboardEvent): Side | null {
+  const held = isMac
+    ? event.metaKey && event.altKey && !event.ctrlKey && !event.shiftKey
+    : event.ctrlKey && event.altKey && event.shiftKey && !event.metaKey;
+  if (!held) return null;
+  const sides: Record<string, Side> = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "top", ArrowDown: "bottom" };
+  return sides[event.code] ?? null;
+}
+
 // Captured before the terminal sees the key. Matched by physical key, since
 // Shift changes the character a key produces.
 window.addEventListener(
@@ -1887,6 +2106,13 @@ window.addEventListener(
     if (event.key === "Escape" && followed && feedPane.contains(document.activeElement)) {
       event.preventDefault();
       closeFeed();
+      return;
+    }
+    const side = moveKey(event);
+    if (side) {
+      event.preventDefault();
+      event.stopPropagation();
+      moveFocused(side);
       return;
     }
     if (!shortcut(event)) return;
