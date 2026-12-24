@@ -765,6 +765,150 @@ fn renaming_a_coordinator_renames_its_session_and_tells_its_workers() {
     assert_eq!(renamed.parent.as_deref(), Some(parent.as_str()));
 }
 
+fn describe(stream: &mut UnixStream, id: &str, name: Option<&str>, color: Option<&str>) {
+    let msg = ClientMsg::Describe {
+        session: id.into(),
+        name: name.map(String::from),
+        color: color.map(String::from),
+    };
+    write_control(stream, &msg).unwrap();
+}
+
+/// The session list as a client that connects now is told it.
+fn listed(env: &Env) -> Vec<SessionInfo> {
+    let mut watch = env.connect();
+    write_control(&mut watch, &ClientMsg::Watch).unwrap();
+    sessions_until(&mut watch, |_| true)
+}
+
+fn refusal(stream: &mut UnixStream) -> String {
+    match next_control(stream) {
+        ServerMsg::Error { message } => message,
+        other => panic!("expected Error, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_session_is_named_and_coloured_and_stays_so() {
+    let mut env = Env::new("describe");
+    let mut watch = env.connect();
+    write_control(&mut watch, &ClientMsg::Watch).unwrap();
+    let id = create(&mut watch, env.work());
+    let pane = create_in(&mut watch, None, Some(id.clone()));
+    let look = |sessions: &[SessionInfo], id: &str| {
+        let s = sessions.iter().find(|x| x.id == id).unwrap();
+        (s.name.clone(), s.color.clone())
+    };
+    let is = |name: Option<&str>, color: Option<&str>| {
+        (name.map(String::from), color.map(String::from))
+    };
+
+    // Both at once; the name is trimmed.
+    let mut control = env.connect();
+    describe(&mut control, &id, Some("  build logs \n"), Some("green"));
+    let sessions = sessions_until(&mut watch, |s| look(s, &id).1.is_some());
+    assert_eq!(look(&sessions, &id), is(Some("build logs"), Some("green")));
+    assert_eq!(look(&sessions, &pane), is(None, None));
+
+    // One at a time: the other is left alone.
+    describe(&mut control, &id, None, Some("pink"));
+    let sessions = sessions_until(&mut watch, |s| look(s, &id).1.as_deref() == Some("pink"));
+    assert_eq!(look(&sessions, &id), is(Some("build logs"), Some("pink")));
+    describe(&mut control, &id, Some("server"), None);
+    let sessions = sessions_until(&mut watch, |s| look(s, &id).0.as_deref() == Some("server"));
+    assert_eq!(look(&sessions, &id), is(Some("server"), Some("pink")));
+
+    // An extra terminal has its own.
+    describe(&mut control, &pane, Some("tests"), Some("blue"));
+    let sessions = sessions_until(&mut watch, |s| look(s, &pane).0.is_some());
+    assert_eq!(look(&sessions, &pane), is(Some("tests"), Some("blue")));
+    assert_eq!(look(&sessions, &id), is(Some("server"), Some("pink")));
+
+    // A colour that is not one of the eight is refused, and with it the name
+    // that came along.
+    describe(&mut control, &id, Some("other"), Some("mauve"));
+    assert!(refusal(&mut control).contains("mauve"));
+    describe(&mut control, &id, None, Some("#ff0000"));
+    refusal(&mut control);
+    describe(&mut control, "nope", Some("x"), None);
+    assert!(refusal(&mut control).contains("no session nope"));
+    assert_eq!(look(&listed(&env), &id), is(Some("server"), Some("pink")));
+
+    // A long name is cut.
+    describe(&mut control, &pane, Some(&"é".repeat(200)), None);
+    let sessions = sessions_until(&mut watch, |s| {
+        look(s, &pane).0.is_some_and(|name| name.starts_with('é'))
+    });
+    assert_eq!(look(&sessions, &pane).0, Some("é".repeat(60)));
+
+    // Kept with the session list, so a daemon that starts again knows them.
+    let saved = std::fs::read_to_string(env.work().join("sessions.json")).unwrap();
+    assert!(saved.contains(r#""name": "server""#), "{saved}");
+    assert!(saved.contains(r#""color": "pink""#), "{saved}");
+    drop((watch, control));
+    env.kill();
+    env.start();
+    let sessions = listed(&env);
+    assert_eq!(look(&sessions, &id), is(Some("server"), Some("pink")));
+    assert_eq!(look(&sessions, &pane).1, Some("blue".into()));
+
+    // Empty clears, each on its own.
+    let mut watch = env.connect();
+    write_control(&mut watch, &ClientMsg::Watch).unwrap();
+    let mut control = env.connect();
+    describe(&mut control, &id, None, Some(""));
+    let sessions = sessions_until(&mut watch, |s| look(s, &id).1.is_none());
+    assert_eq!(look(&sessions, &id), is(Some("server"), None));
+    describe(&mut control, &id, Some("   "), None);
+    let sessions = sessions_until(&mut watch, |s| look(s, &id).0.is_none());
+    assert_eq!(look(&sessions, &id), is(None, None));
+    assert_eq!(look(&sessions, &pane).1, Some("blue".into()));
+}
+
+#[test]
+fn a_name_given_in_the_app_holds_until_claude_code_is_renamed_again() {
+    let env = Env::new("rename-app");
+    let mut watch = env.connect();
+    write_control(&mut watch, &ClientMsg::Watch).unwrap();
+    let id = create(&mut watch, env.work());
+    let mut term = env.connect();
+    attach(&mut term, &id);
+    write_data(&mut term, b"claude\n").unwrap();
+    sessions_until(&mut watch, |s| s.iter().any(|x| x.claude.is_some()));
+    let name_of = |sessions: &[SessionInfo]| sessions[0].name.clone();
+
+    // What /rename does: Claude Code rewrites its own session file.
+    let dir = env.work().join("claude/sessions");
+    let file = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
+    let rename = |from: &str, to: &str| {
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains(from), "{text}");
+        std::fs::write(&file, text.replace(from, to)).unwrap();
+    };
+    rename(r#""name":"fake""#, r#""name":"release train","nameSource":"user""#);
+    sessions_until(&mut watch, |s| name_of(s).as_deref() == Some("release train"));
+
+    // Claude Code goes on reporting its own name; the one given here stays.
+    let mut control = env.connect();
+    describe(&mut control, &id, Some("mine"), None);
+    sessions_until(&mut watch, |s| name_of(s).as_deref() == Some("mine"));
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(name_of(&listed(&env)).as_deref(), Some("mine"));
+    // Cleared here, it is not brought back either: the app falls back on
+    // what Claude Code calls the conversation.
+    describe(&mut control, &id, Some(""), None);
+    sessions_until(&mut watch, |s| name_of(s).is_none());
+    std::thread::sleep(Duration::from_millis(2500));
+    let sessions = listed(&env);
+    assert_eq!(name_of(&sessions), None);
+    let claude = sessions[0].claude.as_ref().unwrap();
+    assert_eq!(claude.name.as_deref(), Some("release train"));
+
+    // A later /rename is news again.
+    rename("release train", "night train");
+    sessions_until(&mut watch, |s| name_of(s).as_deref() == Some("night train"));
+}
+
 #[test]
 fn a_trust_question_shows_as_waiting_for_the_user() {
     let env = Env::new("trust");
@@ -801,6 +945,8 @@ fn a_daemon_is_replaced_in_place_without_ending_its_sessions() {
     let mut other = env.connect();
     let (idle_pid, _) = attach(&mut other, &idle);
     drop(other);
+    describe(&mut watch, &idle, Some("side job"), Some("orange"));
+    sessions_until(&mut watch, |s| s.iter().any(|x| x.color.is_some()));
 
     // A binary that cannot take over is refused, and nothing changes.
     let mut control = env.connect();
@@ -839,6 +985,11 @@ fn a_daemon_is_replaced_in_place_without_ending_its_sessions() {
     let (idle_again, started) = attach(&mut other, &idle);
     assert!(!started);
     assert_eq!(idle_pid, idle_again);
+    // What the user called it came along.
+    let kept = listed(&env);
+    let kept = kept.iter().find(|x| x.id == idle).unwrap();
+    assert_eq!(kept.name.as_deref(), Some("side job"));
+    assert_eq!(kept.color.as_deref(), Some("orange"));
 
     // The shell is still the daemon's own child: its exit code is known.
     write_data(&mut term, b"exit 7\n").unwrap();

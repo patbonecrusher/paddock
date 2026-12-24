@@ -108,6 +108,25 @@ fn close_session(conns: State<Conns>, session: String) -> Result<(), String> {
     control(&conns, &ClientMsg::Close { session })
 }
 
+/// Names or colours a session. `None` leaves a field as it is, an empty one
+/// clears it. A refusal arrives as an `error` event on the watch connection.
+#[tauri::command]
+fn describe_session(
+    conns: State<Conns>,
+    session: String,
+    name: Option<String>,
+    color: Option<String>,
+) -> Result<(), String> {
+    control(
+        &conns,
+        &ClientMsg::Describe {
+            session,
+            name,
+            color,
+        },
+    )
+}
+
 /// Types `text` into a session and presses Enter. It need not be attached.
 #[tauri::command]
 fn send_input(conns: State<Conns>, session: String, text: String) -> Result<(), String> {
@@ -698,6 +717,7 @@ fn main() {
             watch,
             create_session,
             close_session,
+            describe_session,
             attach,
             pty_write,
             pty_resize,

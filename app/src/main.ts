@@ -49,6 +49,8 @@ interface SessionInfo {
   /** The session that spawned this one as a worker. */
   parent?: string | null;
   name?: string | null;
+  /** One of `COLORS`, when the user gave it one. */
+  color?: string | null;
   branch?: string | null;
   /** Set for an extra terminal shown inside another session's view. */
   pane_of?: string | null;
@@ -554,6 +556,7 @@ function buildNode(host: string, node: Layout): HTMLElement {
     cell.dataset.id = id;
     const pane = panes.get(id) ?? createPane(id);
     cell.append(pane.el, paneTools(host, id));
+    cell.append(paneTag(host, id));
     // Capture phase: the terminal handles the click itself afterwards.
     cell.addEventListener("mousedown", () => markFocus(host, id), true);
     return cell;
@@ -973,6 +976,8 @@ function createRow(info: SessionInfo): Row {
     void showChanges(row.info.id);
   });
   head.addEventListener("click", () => activate(row.info.id));
+  title.addEventListener("dblclick", () => renameSession(row.info.id, title));
+  head.addEventListener("contextmenu", (event) => sessionMenu(event, row.info.id, title));
   head.addEventListener("mouseleave", () => {
     close.classList.remove("confirm");
     close.textContent = "×";
@@ -1028,6 +1033,8 @@ function updateTerms(row: Row) {
       entry = made;
       row.termRows.set(x.id, made);
       item.addEventListener("click", () => activate(x.id));
+      title.addEventListener("dblclick", () => renameSession(x.id, title));
+      item.addEventListener("contextmenu", (event) => sessionMenu(event, x.id, title));
       clear.addEventListener("click", () => clearFinished(made));
     }
     entry.info = x;
@@ -1037,7 +1044,8 @@ function updateTerms(row: Row) {
     entry.item.dataset.attention =
       attention(x)?.kind === "approval" ? "asking" : unread.has(x.id) ? "unread" : "";
     entry.marker.dataset.state = state;
-    setText(entry.title, title);
+    if (!editing(entry.title)) setText(entry.title, title);
+    paint(entry.item, x);
     setText(entry.sub, sub);
     entry.item.title = [x.cwd, sub, usage, "A terminal in this session: click to go to it"].filter(Boolean).join("\n");
     // Its subagents sit one step further in than the session's own.
@@ -1154,6 +1162,194 @@ function renameProject(key: string, label: HTMLElement) {
     finish(event.key === "Enter");
   });
   input.addEventListener("blur", () => finish(true));
+}
+
+// --- Names and colours of terminals -------------------------------------------
+
+/** The colours a terminal can be given. The style sheet has a `--tag-…` for each. */
+const COLORS = ["red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink"];
+/** The longest name the daemon keeps. */
+const NAME_MAX = 60;
+
+/** True while the name in `label` is a field being typed in: it is then left alone. */
+function editing(label: HTMLElement): boolean {
+  return label.querySelector("input") !== null;
+}
+
+/** Marks `node` with a terminal's colour, for the style sheet to draw. */
+function paint(node: HTMLElement, s: SessionInfo | undefined) {
+  const color = s?.color && COLORS.includes(s.color) ? s.color : undefined;
+  if (node.dataset.color === color) return;
+  if (color) node.dataset.color = color;
+  else delete node.dataset.color;
+}
+
+/** Asks the daemon to name or colour a terminal. A field left out is left
+ *  alone, an empty one is cleared; the session list that follows shows it. */
+function describeSession(id: string, change: { name?: string; color?: string }) {
+  invoke("describe_session", { session: id, name: change.name ?? null, color: change.color ?? null }).catch(complain);
+}
+
+/** Turns a terminal's name into a field, as `renameProject` does for a
+ *  project: Enter or clicking away keeps the new name, Esc drops it, and an
+ *  empty name brings back the one the terminal has by itself. */
+function renameSession(id: string, label: HTMLElement) {
+  const session = sessions.find((s) => s.id === id);
+  if (!session || editing(label)) return;
+  const before = session.name ?? "";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.spellcheck = false;
+  input.maxLength = NAME_MAX;
+  input.value = before;
+  // What it is called while it has no name of its own.
+  input.placeholder = describe({ ...session, name: null }).title;
+  label.replaceChildren(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = (keep: boolean) => {
+    if (done) return;
+    done = true;
+    const name = input.value.trim();
+    input.remove();
+    if (keep && name !== before) describeSession(id, { name });
+    render();
+    focusActive();
+  };
+  // Not a click on the row, and not the start of another rename.
+  input.addEventListener("click", (event) => event.stopPropagation());
+  input.addEventListener("dblclick", (event) => event.stopPropagation());
+  input.addEventListener("keydown", (event) => {
+    // Keep the app's shortcuts and the terminal out of it.
+    event.stopPropagation();
+    if (event.key !== "Enter" && event.key !== "Escape") return;
+    // The field goes away and the terminal takes the focus: the key must not follow it there.
+    event.preventDefault();
+    finish(event.key === "Enter");
+  });
+  input.addEventListener("blur", () => finish(true));
+}
+
+/** Closes the menu that is open, if one is. */
+let closeMenu: ((refocus?: boolean) => void) | null = null;
+
+/** Opens the menu of a terminal where it was right-clicked: rename it, or
+ *  give it a colour. `label` is where its name is typed when renaming. */
+function sessionMenu(event: MouseEvent, id: string, label: HTMLElement) {
+  event.preventDefault();
+  event.stopPropagation();
+  closeMenu?.(false);
+  const session = sessions.find((s) => s.id === id);
+  if (!session) return;
+
+  const menu = el("div", "");
+  menu.id = "menu";
+  const rename = el("button", "item");
+  rename.type = "button";
+  rename.textContent = "Rename…";
+  const swatches = el("div", "swatches");
+  const swatch = (color: string, title: string) => {
+    const b = el("button", "swatch");
+    b.type = "button";
+    b.title = title;
+    if (color) b.dataset.color = color;
+    b.classList.toggle("on", (session.color ?? "") === color);
+    b.addEventListener("click", () => {
+      close();
+      describeSession(id, { color });
+    });
+    swatches.append(b);
+  };
+  for (const color of COLORS) swatch(color, color[0].toUpperCase() + color.slice(1));
+  swatch("", "No colour");
+  menu.append(rename, swatches);
+
+  const close = (refocus = true) => {
+    menu.remove();
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("mousedown", onDown, true);
+    window.removeEventListener("blur", onBlur);
+    closeMenu = null;
+    if (refocus) focusActive();
+  };
+  // Captured before the terminal sees the key: Esc is for the menu.
+  const onKey = (key: KeyboardEvent) => {
+    if (key.key !== "Escape") return;
+    key.preventDefault();
+    key.stopPropagation();
+    close();
+  };
+  const onDown = (down: MouseEvent) => {
+    if (menu.contains(down.target as Node)) return;
+    close(false);
+    // Once the click has put the keyboard where it puts it: back to the
+    // terminal, unless it went into a field.
+    window.setTimeout(() => {
+      if (!closeMenu && document.activeElement === document.body) focusActive();
+    }, 0);
+  };
+  const onBlur = () => close(false);
+  window.addEventListener("keydown", onKey, true);
+  window.addEventListener("mousedown", onDown, true);
+  window.addEventListener("blur", onBlur);
+  closeMenu = close;
+
+  rename.addEventListener("click", () => {
+    // The field takes the keyboard, not the terminal.
+    close(false);
+    renameSession(id, label);
+  });
+  // Whatever is clicked in it, the menu is not somewhere to leave the keyboard.
+  menu.addEventListener("mousedown", (down) => down.preventDefault());
+  menu.addEventListener("contextmenu", (again) => again.preventDefault());
+
+  document.body.append(menu);
+  // At the pointer, moved in from the window's edges where it would not fit.
+  const box = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(4, Math.min(event.clientX, window.innerWidth - box.width - 4))}px`;
+  menu.style.top = `${Math.max(4, Math.min(event.clientY, window.innerHeight - box.height - 4))}px`;
+}
+
+/** A terminal's label, along the top of its place in a split: its colour as a
+ *  line, and its name hanging from it in the corner. Only drawn where a session shows more
+ *  than one terminal. A terminal with neither shows a handle while the pointer
+ *  is over it, as the way to give it one. */
+function paneTag(host: string, id: string): HTMLElement {
+  const tag = el("div", "tag");
+  tag.dataset.id = id;
+  const name = el("span", "name");
+  tag.append(name);
+  name.addEventListener("mousedown", (event) => {
+    // Keep the keyboard in the terminal, unless the name is being typed.
+    if (!editing(name)) event.preventDefault();
+    else markFocus(host, id);
+  });
+  name.addEventListener("click", (event) => {
+    // The handle of a terminal with no name or colour opens the menu outright.
+    if (tag.classList.contains("bare")) sessionMenu(event, id, name);
+  });
+  name.addEventListener("dblclick", () => renameSession(id, name));
+  name.addEventListener("contextmenu", (event) => sessionMenu(event, id, name));
+  updateTag(tag);
+  return tag;
+}
+
+function updateTag(tag: HTMLElement) {
+  const session = sessions.find((s) => s.id === tag.dataset.id);
+  const name = tag.firstElementChild as HTMLElement;
+  paint(tag, session);
+  tag.classList.toggle("bare", !session?.name && !tag.dataset.color);
+  if (!editing(name)) setText(name, session?.name ?? "⋯");
+  const title = session?.name ? "Double-click to rename, right-click to colour" : "Right-click to name or colour this terminal";
+  if (name.title !== title) name.title = title;
+}
+
+/** Brings the labels of the terminals on screen in line with the session
+ *  list. They are made with the view, which is only rebuilt when its
+ *  arrangement changes. */
+function updateTags() {
+  for (const tag of terminals.querySelectorAll<HTMLElement>(".tag")) updateTag(tag);
 }
 
 /** One header per project, made once and reused. */
@@ -1568,7 +1764,8 @@ function render() {
         : "";
     row.item.style.marginLeft = `${(depths.get(s.id) ?? 0) * 14}px`;
     row.marker.dataset.state = state;
-    setText(row.title, title);
+    if (!editing(row.title)) setText(row.title, title);
+    paint(row.item, s);
     row.changes.hidden = !s.branch;
     setText(row.sub, sub);
     row.sub.title = `${s.cwd}\n${sub}`;
@@ -1588,6 +1785,7 @@ function render() {
     updateAgents(row);
   }
   arrange(list, grouped(top));
+  updateTags();
   empty.hidden = !connected || top.length > 0;
   renderFeedHeader();
   renderStatus();

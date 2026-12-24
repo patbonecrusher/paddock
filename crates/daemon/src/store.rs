@@ -17,6 +17,14 @@ pub struct Record {
     pub parent: Option<String>,
     #[serde(default)]
     pub name: Option<String>,
+    /// The name its Claude Code conversation was last seen to have been given
+    /// there. Only a new one replaces `name`, so that a name given in the app
+    /// is not taken back a second later.
+    #[serde(default)]
+    pub claude_name: Option<String>,
+    /// One of `paddock_proto::COLORS`, when the user gave it one.
+    #[serde(default)]
+    pub color: Option<String>,
     /// For a worker whose Claude Code has not come up yet: the task to start it on.
     #[serde(default)]
     pub launch: Option<String>,

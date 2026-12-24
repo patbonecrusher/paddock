@@ -13,6 +13,47 @@
   --warn: #d9a441;
   --off: #6b7180;
   --you: #5aa2f0;
+  /* The colours a terminal can be given: mid tones, to read on dark and on light. */
+  --tag-red: #e5534b;
+  --tag-orange: #e0823d;
+  --tag-yellow: #c9a227;
+  --tag-green: #46a35e;
+  --tag-cyan: #2aa5b8;
+  --tag-blue: #4a8fe8;
+  --tag-purple: #9a6fe0;
+  --tag-pink: #e060a8;
+}
+
+[data-color="red"] {
+  --tag: var(--tag-red);
+}
+
+[data-color="orange"] {
+  --tag: var(--tag-orange);
+}
+
+[data-color="yellow"] {
+  --tag: var(--tag-yellow);
+}
+
+[data-color="green"] {
+  --tag: var(--tag-green);
+}
+
+[data-color="cyan"] {
+  --tag: var(--tag-cyan);
+}
+
+[data-color="blue"] {
+  --tag: var(--tag-blue);
+}
+
+[data-color="purple"] {
+  --tag: var(--tag-purple);
+}
+
+[data-color="pink"] {
+  --tag: var(--tag-pink);
 }
 
 html,
@@ -359,6 +400,39 @@ button:hover {
   font-size: 11px;
 }
 
+/* A colour the user gave a terminal: a stripe down the left of its row. */
+.agent.term {
+  position: relative;
+}
+
+.session[data-color] > .head::before,
+.agent.term[data-color]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 4px;
+  bottom: 4px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--tag);
+}
+
+/* A name being typed, in the sidebar or on a terminal. */
+.session .title input,
+.tag input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 1px 4px;
+  border: 1px solid var(--you);
+  border-radius: 4px;
+  outline: none;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 /* Subagents under a session */
 
 .agents {
@@ -583,6 +657,131 @@ main {
 
 .tools button.confirm {
   color: var(--bad);
+}
+
+/* A terminal's colour and name, along the top of its place in a split. Sized
+   in em from the interface's text size: it sits among the terminals, which
+   are not scaled. */
+.tag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  /* Over the buttons, for a terminal too narrow for both side by side. */
+  z-index: 6;
+  display: flex;
+  justify-content: flex-end;
+  height: 0;
+  padding-right: 16px;
+  border-top: 2px solid var(--tag, transparent);
+  font-size: calc(10.5px * var(--ui-zoom, 1));
+  pointer-events: none;
+}
+
+/* Not for a terminal alone in its view, nor through one that is zoomed. */
+.view:not(.multi) .tag,
+.view.zoomed .cell:not(.zoom) > .tag {
+  display: none;
+}
+
+/* Under the line that marks the terminal with the keyboard, not behind it. */
+.view.multi .cell.focused > .tag {
+  top: 2px;
+}
+
+/* The corner is also where the terminal's buttons come up: while they are
+   there the name steps aside, as far as the terminal is wide enough for it. */
+.tag::after {
+  content: "";
+  flex: 0 1 0px;
+  transition: flex-basis 0.12s ease;
+}
+
+.cell:hover > .tag::after,
+.view.zoomed .cell.zoom > .tag::after {
+  flex-basis: 160px;
+}
+
+.tag .name {
+  flex: none;
+  align-self: flex-start;
+  max-width: 60%;
+  padding: 0 0.7em 0.1em;
+  border: 1px solid color-mix(in srgb, var(--tag, var(--muted)) 45%, transparent);
+  border-top: 0;
+  border-radius: 0 0 0.5em 0.5em;
+  background: color-mix(in srgb, var(--tag, var(--muted)) 16%, var(--bg));
+  color: var(--tag, var(--muted));
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: default;
+  user-select: none;
+  pointer-events: auto;
+}
+
+.tag .name:has(input) {
+  width: 14em;
+  padding: 0.1em;
+}
+
+/* Nothing to show: only a handle, and only under the pointer. */
+.tag.bare .name {
+  visibility: hidden;
+}
+
+.cell:hover > .tag.bare .name,
+.tag.bare .name:has(input) {
+  visibility: visible;
+}
+
+/* The menu of a terminal: rename it, colour it. Sized like the tag above. */
+#menu {
+  position: fixed;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35em;
+  padding: 0.35em;
+  border: 1px solid var(--edge);
+  border-radius: 0.5em;
+  background: var(--bar);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 30%);
+  font-size: calc(12px * var(--ui-zoom, 1));
+  user-select: none;
+}
+
+#menu .item {
+  padding: 0.25em 0.65em;
+  border: 0;
+  border-radius: 0.35em;
+  text-align: left;
+}
+
+#menu .swatches {
+  display: flex;
+  gap: 0.35em;
+  padding: 0 0.35em 0.2em;
+}
+
+#menu .swatch {
+  width: 1.35em;
+  height: 1.35em;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: var(--tag, transparent);
+}
+
+/* No colour: an empty ring. */
+#menu .swatch:not([data-color]) {
+  border-color: var(--muted);
+}
+
+#menu .swatch:hover,
+#menu .swatch.on {
+  box-shadow: 0 0 0 2px var(--bar), 0 0 0 3px var(--text);
 }
 
 /* A zoomed terminal covers the others, which keep their place underneath. */

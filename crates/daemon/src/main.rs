@@ -12,8 +12,8 @@ mod scrollback;
 mod store;
 
 use paddock_proto::{
-    ClaudeInfo, ClientMsg, Frame, PROTOCOL, ServerMsg, SessionInfo, home_dir, read_frame,
-    socket_path, write_control, write_data,
+    COLORS, ClaudeInfo, ClientMsg, Frame, NAME_MAX, PROTOCOL, ServerMsg, SessionInfo, home_dir,
+    read_frame, socket_path, write_control, write_data,
 };
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use pty::Pty;
@@ -175,6 +175,7 @@ impl Inner {
                         .map(|p| p.pane_of.clone().unwrap_or_else(|| p.id.clone())),
                     pane_of: r.pane_of.clone().filter(|p| self.store.get(p).is_some()),
                     name: r.name.clone(),
+                    color: r.color.clone(),
                     branch: runtime.branch.clone(),
                     project: probe::git_project(&r.cwd),
                     cwd: r.cwd.clone(),
@@ -447,6 +448,15 @@ fn handle_client(stream: UnixStream, daemon: Arc<Daemon>, id: u64) {
                 eprintln!("paddock-daemon: not replaced by {binary}: {message}");
                 reply(ServerMsg::Error { message });
             }
+            Ok(Some(Frame::Control(ClientMsg::Describe {
+                session,
+                name,
+                color,
+            }))) => {
+                if let Err(message) = describe(&daemon, &session, name, color) {
+                    reply(ServerMsg::Error { message });
+                }
+            }
             Ok(Some(Frame::Data(bytes))) => {
                 if let Some(s) = &current {
                     let mut w = s.writer.lock().unwrap();
@@ -516,6 +526,8 @@ fn remember(
         created_at,
         parent,
         name,
+        claude_name: None,
+        color: None,
         launch,
         claude_args,
         pane_of,
@@ -523,6 +535,52 @@ fn remember(
     inner.store.save();
     inner.broadcast();
     id
+}
+
+/// A name as it is kept: on one line, trimmed, at most `NAME_MAX` characters.
+/// `None` when nothing is left of it.
+fn clean_name(name: &str) -> Option<String> {
+    let line: String = name
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let cut: String = line.trim().chars().take(NAME_MAX).collect();
+    Some(cut.trim_end().to_string()).filter(|name| !name.is_empty())
+}
+
+/// Names or colours a session as the user asked. `None` leaves a field as it
+/// is, and an empty one clears it. Nothing changes when anything is refused.
+fn describe(
+    daemon: &Daemon,
+    id: &str,
+    name: Option<String>,
+    color: Option<String>,
+) -> Result<(), String> {
+    let color = color.map(|c| Some(c).filter(|c| !c.is_empty()));
+    if let Some(Some(c)) = &color
+        && !COLORS.contains(&c.as_str())
+    {
+        return Err(format!("no colour {c:?}: it is one of {}", COLORS.join(", ")));
+    }
+    let name = name.map(|n| clean_name(&n));
+
+    let mut inner = daemon.inner.lock().unwrap();
+    let record = inner
+        .store
+        .get_mut(id)
+        .ok_or_else(|| format!("no session {id}"))?;
+    let before = (record.name.clone(), record.color.clone());
+    if let Some(name) = name {
+        record.name = name;
+    }
+    if let Some(color) = color {
+        record.color = color;
+    }
+    if before != (record.name.clone(), record.color.clone()) {
+        inner.store.save();
+        inner.broadcast();
+    }
+    Ok(())
 }
 
 /// How long sent input may take to be picked up before we stop assuming it will be.
@@ -1149,15 +1207,19 @@ fn poll(daemon: &Daemon, watcher: &mut agents::Watcher) {
                 dirty = true;
             }
             // A name given with /rename becomes the session's name, and stays
-            // with it while it is stopped.
+            // with it while it is stopped. Once: after that the session can be
+            // given another name in the app, until the next /rename.
             if let Some(name) = runtime
                 .chosen_name
                 .clone()
-                .filter(|n| record.name.as_ref() != Some(n))
+                .filter(|n| record.claude_name.as_ref() != Some(n))
             {
-                let label = record.name.replace(name.clone());
+                record.claude_name = Some(name.clone());
                 dirty = true;
-                renamed.push((session.id.clone(), name, old_name.or(label)));
+                if record.name.as_ref() != Some(&name) {
+                    let label = record.name.replace(name.clone());
+                    renamed.push((session.id.clone(), name, old_name.or(label)));
+                }
             }
             if (claude_session.is_some() || at_prompt) && record.claude_session != claude_session {
                 record.claude_session = claude_session;

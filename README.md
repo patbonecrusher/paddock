@@ -41,6 +41,11 @@ place of ⌘, and Ctrl+Shift+Alt+D splits down.
   jumps to the next session that is waiting.
 - **Links.** ⌘-click a web address in a terminal to open it in your browser, including links that programs mark
   themselves (OSC 8).
+- **Names and colours.** Double-click a session's title in the sidebar to name it, and right-click the row to give
+  it one of eight colours, shown as a stripe down its side. Each terminal of a split has its own: a label in its top
+  right corner, which shows up under the pointer on a terminal that has neither yet. Double-click or right-click it
+  the same way. An empty name brings back the usual one. A name given here holds until the next `/rename` in that
+  session's Claude Code.
 - **Themes.** Settings (⌘,) has a gallery of over 80 colour themes, each with a small preview; picking one recolours
   the whole window at once.
 

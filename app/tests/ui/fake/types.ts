@@ -32,6 +32,7 @@ export interface SessionInfo {
   id: string;
   parent?: string | null;
   name?: string | null;
+  color?: string | null;
   branch?: string | null;
   pane_of?: string | null;
   cwd: string;

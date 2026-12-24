@@ -80,7 +80,25 @@ pub enum ClientMsg {
     Upgrade {
         daemon: String,
     },
+    /// Give a session a name, a colour, or both. A field left out is left
+    /// alone; an empty one is cleared. A name is trimmed and cut to
+    /// `NAME_MAX` characters; a colour is one of `COLORS`. Nothing is
+    /// answered unless it is refused, with `Error`; the session list follows.
+    Describe {
+        session: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        color: Option<String>,
+    },
 }
+
+/// The colours a session can be given. What each looks like is the app's business.
+pub const COLORS: [&str; 8] = [
+    "red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink",
+];
+/// The longest name a session can be given, in characters.
+pub const NAME_MAX: usize = 60;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -157,9 +175,13 @@ pub struct SessionInfo {
     /// The session that spawned this one as a worker, if it still exists.
     #[serde(default)]
     pub parent: Option<String>,
-    /// Name given when it was spawned as a worker.
+    /// Name given when it was spawned as a worker, in the app, or with
+    /// `/rename` in its Claude Code.
     #[serde(default)]
     pub name: Option<String>,
+    /// One of `COLORS`, when the user gave it one.
+    #[serde(default)]
+    pub color: Option<String>,
     /// Set for an extra terminal shown inside another session's view.
     #[serde(default)]
     pub pane_of: Option<String>,
@@ -334,5 +356,28 @@ mod tests {
             Some(Frame::Data(b"\x1b[31mhi".to_vec()))
         );
         assert_eq!(read_frame::<_, ClientMsg>(&mut r).unwrap(), None);
+    }
+
+    #[test]
+    fn describe_tells_a_field_left_out_from_one_cleared() {
+        let msg: ClientMsg =
+            serde_json::from_str(r#"{"type":"describe","session":"ab12","color":""}"#).unwrap();
+        assert_eq!(
+            msg,
+            ClientMsg::Describe {
+                session: "ab12".into(),
+                name: None,
+                color: Some(String::new()),
+            }
+        );
+    }
+
+    #[test]
+    fn a_session_from_an_older_daemon_has_no_colour() {
+        let info: SessionInfo = serde_json::from_str(
+            r#"{"id":"ab12","cwd":"/","running":false,"pid":null,"command":null,"claude":null}"#,
+        )
+        .unwrap();
+        assert_eq!(info.color, None);
     }
 }

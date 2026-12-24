@@ -15,6 +15,7 @@ const seed: Seed = window.__PADDOCK_SEED__ ?? {};
 const home = seed.home ?? "/home/user";
 
 const STATE_KEY = "__fake_daemon";
+const COLORS = ["red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink"];
 
 interface State {
   sessions: SessionInfo[];
@@ -135,6 +136,19 @@ const commands: Record<string, (args: Record<string, unknown>) => unknown> = {
   },
   close_session(args) {
     remove(args.session as string);
+    broadcast();
+  },
+  // As the daemon does it: a field left out is left alone, an empty one is
+  // cleared, and a refusal is an event, not the command failing.
+  describe_session(args) {
+    const session = state.sessions.find((s) => s.id === args.session);
+    const refuse = (message: string) => watcher?.send({ type: "error", message } satisfies UiEvent);
+    if (!session) return refuse(`no session ${String(args.session)}`);
+    const color = args.color as string | null;
+    if (color && !COLORS.includes(color)) return refuse(`no colour "${color}"`);
+    const name = args.name as string | null;
+    if (name !== null) session.name = name.trim().slice(0, 60).trim() || null;
+    if (color !== null) session.color = color || null;
     broadcast();
   },
   attach(args) {
