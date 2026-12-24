@@ -2257,7 +2257,7 @@ dependencies = [
 
 [[package]]
 name = "paddock-app"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "libc",
  "paddock-proto",
@@ -2270,7 +2270,7 @@ dependencies = [
 
 [[package]]
 name = "paddock-daemon"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "libc",
  "paddock-proto",
@@ -2281,7 +2281,7 @@ dependencies = [
 
 [[package]]
 name = "paddock-proto"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "serde",
  "serde_json",
