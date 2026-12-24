@@ -62,9 +62,9 @@ place of ⌘, Ctrl+Shift+Alt+D splits down, and Ctrl+Alt+Shift with an arrow mov
 | ⌘J | Next session waiting on you |
 | ⌘+ / ⌘− / ⌘0 | Terminal text larger / smaller / default |
 
-## Setting up Claude Code
-
 The text of everything else (sidebar, status bar, dialogs) has its own size in Settings > Interface.
+
+## Setting up Claude Code
 
 Two optional pieces make Paddock more useful. Both ship inside the app, and Settings > Setup installs either with
 one click (for the hook it adds the four entries below to `~/.claude/settings.json`, keeping a copy of the file as
