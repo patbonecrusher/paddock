@@ -17,13 +17,14 @@ macOS 13 or later, Apple silicon.
 **Linux** (x86-64): `.deb` and `.rpm` packages are attached to each
 [release](https://github.com/patbonecrusher/paddock/releases/latest). The Linux build is new: the daemon's tests pass
 there, but the app has had little use, so expect rough edges and please report them. Shortcuts use Ctrl+Shift in
-place of ⌘, and Ctrl+Shift+Alt+D splits down.
+place of ⌘, Ctrl+Shift+Alt+D splits down, and Ctrl+Alt+Shift with an arrow moves a terminal.
 
 ## What it does
 
 - **Real terminals.** Each session is a full terminal (xterm.js) on its own PTY. Split any terminal to the right or
-  down as often as you like and drag the dividers. A split that runs Claude Code gets its own line under the
-  session in the sidebar, with its subagents listed beneath it.
+  down as often as you like and drag the dividers. Drag a terminal by the grip (⠿) among its hover buttons onto
+  another one to move it to that side of it, or onto its middle to swap the two. A split that runs Claude Code
+  gets its own line under the session in the sidebar, with its subagents listed beneath it.
 - **Changes at a glance.** Hover a session in a git repository and click ± to see what it changed, file by file,
   with each file's diff. A worker in its own worktree is compared with the checkout it came from, and its branch
   can be merged there with one click (only commits are merged, and a merge that conflicts is taken back), then
@@ -57,6 +58,7 @@ place of ⌘, and Ctrl+Shift+Alt+D splits down.
 | ⌘1 … ⌘9 | Switch session |
 | ⌘D / ⇧⌘D | Split right / down |
 | ⇧⌘↩ | Zoom the focused terminal to fill the session, or put it back |
+| ⌥⌘← / ⌥⌘→ / ⌥⌘↑ / ⌥⌘↓ | Swap the focused terminal with its neighbour on that side |
 | ⌘J | Next session waiting on you |
 | ⌘+ / ⌘− / ⌘0 | Terminal text larger / smaller / default |
 
