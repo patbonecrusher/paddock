@@ -270,21 +270,20 @@ test.describe("the label on a terminal", () => {
     await expect(tag(page, "a").locator(".name")).toHaveText("server");
     await expect(tag(page, "a")).toHaveCSS("border-top-color", GREEN);
     await expect(tag(page, "a").locator(".name")).toHaveCSS("color", GREEN);
-    // The label hangs from the top edge of its terminal, in the right corner.
-    await page.mouse.move(5, 5);
+    // The label hangs from the top edge of its terminal, in the left corner,
+    // clear of the terminal's buttons, which come up in the right one.
     const box = (await cell(page, "a").boundingBox())!;
-    const right = (b: { x: number; width: number }) => b.x + b.width;
     const label = () => tag(page, "a").locator(".name").boundingBox().then((b) => b!);
     const rest = await label();
     expect(rest.y - box.y).toBeLessThanOrEqual(4);
     expect(rest.height).toBeLessThan(20);
-    expect(right(box) - right(rest)).toBeGreaterThan(0);
-    expect(right(box) - right(rest)).toBeLessThan(30);
-    // The terminal's buttons come up in that corner: the label steps aside for them.
+    expect(rest.x - box.x).toBeGreaterThan(0);
+    expect(rest.x - box.x).toBeLessThan(30);
     await cell(page, "a").hover();
     const tools = (await cell(page, "a").locator(".tools").boundingBox())!;
-    await expect.poll(async () => right(await label())).toBeLessThanOrEqual(tools.x);
-    expect((await label()).x).toBeGreaterThan(box.x);
+    const hovered = await label();
+    expect(hovered.x).toBe(rest.x);
+    expect(hovered.x + hovered.width).toBeLessThanOrEqual(tools.x);
 
     // The new terminal has neither: nothing is drawn while the pointer is elsewhere.
     await cell(page, "a").hover();

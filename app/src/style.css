@@ -670,9 +670,10 @@ main {
   /* Over the buttons, for a terminal too narrow for both side by side. */
   z-index: 6;
   display: flex;
-  justify-content: flex-end;
+  /* In the left corner: the terminal's buttons come up in the right one. */
+  justify-content: flex-start;
   height: 0;
-  padding-right: 16px;
+  padding-left: 16px;
   border-top: 2px solid var(--tag, transparent);
   font-size: calc(10.5px * var(--ui-zoom, 1));
   pointer-events: none;
@@ -687,19 +688,6 @@ main {
 /* Under the line that marks the terminal with the keyboard, not behind it. */
 .view.multi .cell.focused > .tag {
   top: 2px;
-}
-
-/* The corner is also where the terminal's buttons come up: while they are
-   there the name steps aside, as far as the terminal is wide enough for it. */
-.tag::after {
-  content: "";
-  flex: 0 1 0px;
-  transition: flex-basis 0.12s ease;
-}
-
-.cell:hover > .tag::after,
-.view.zoomed .cell.zoom > .tag::after {
-  flex-basis: 160px;
 }
 
 .tag .name {
