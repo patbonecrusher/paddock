@@ -99,6 +99,8 @@ interface Pane {
 const RETRY_MS = 1000;
 /** Finished subagents shown per session before the rest are folded away. */
 const FINISHED_SHOWN = 5;
+/** Fewer subagents than this are quicker to read as one list than under headings. */
+const GROUP_FROM = 6;
 const ACTIVE_KEY = "paddock.active";
 
 const list = document.getElementById("sessions")!;
@@ -1214,6 +1216,39 @@ function clearFinished(owner: AgentList) {
   if (claude) dismiss(claude.session_id, claude.agents);
 }
 
+/** A heading over the subagents of one type. */
+interface KindRow {
+  item: HTMLElement;
+  name: HTMLElement;
+  count: HTMLElement;
+}
+
+const kindRows = new WeakMap<AgentList, Map<string, KindRow>>();
+const KINDS_KEY = "paddock.collapsed-kinds";
+const collapsedKinds = new Set<string>(JSON.parse(localStorage.getItem(KINDS_KEY) ?? "[]") as string[]);
+
+function kindRow(row: AgentList, type: string): KindRow {
+  let known = kindRows.get(row);
+  if (!known) kindRows.set(row, (known = new Map()));
+  let entry = known.get(type);
+  if (!entry) {
+    const item = el("li", "kind");
+    const name = el("span", "name");
+    const count = el("span", "count");
+    item.append(el("span", "chevron"), name, count);
+    item.addEventListener("click", () => {
+      // Folded per session: the same type can matter in one and not in another.
+      const key = `${row.info.id}:${type}`;
+      if (!collapsedKinds.delete(key)) collapsedKinds.add(key);
+      localStorage.setItem(KINDS_KEY, JSON.stringify([...collapsedKinds]));
+      render();
+    });
+    entry = { item, name, count };
+    known.set(type, entry);
+  }
+  return entry;
+}
+
 /** Lists the Claude Code conversations running in a session's extra terminals:
  *  without this, a split's Claude would be out of sight in the sidebar. */
 function updateTerms(row: Row) {
@@ -1282,7 +1317,37 @@ function updateAgents(row: AgentList, indent = 0) {
     if (indent) row.folded.style.paddingLeft = `${36 + indent}px`;
     nodes.push(row.folded);
   }
-  for (const agent of shown) {
+  // Many agents of several types read better under a heading per type.
+  const typeOf = (a: AgentInfo) => a.agent_type ?? "agent";
+  const types = [...new Set(shown.map(typeOf))];
+  const byType = settings.groupAgents && shown.length >= GROUP_FROM && types.length > 1;
+  const ordered = byType ? types.flatMap((t) => shown.filter((a) => typeOf(a) === t)) : shown;
+  const attention = (a: AgentInfo) =>
+    row.info.claude?.waiting && row.info.claude.waiting_agent === a.id
+      ? "asking"
+      : unreadAgents.has(`${conversation}:${a.id}`)
+        ? "unread"
+        : "";
+  let heading = "";
+  let folded = false;
+  for (const agent of ordered) {
+    if (byType && typeOf(agent) !== heading) {
+      heading = typeOf(agent);
+      const members = shown.filter((a) => typeOf(a) === heading);
+      const running = members.filter((a) => a.status === "running").length;
+      const kind = kindRow(row, heading);
+      folded = collapsedKinds.has(`${row.info.id}:${heading}`);
+      kind.item.classList.toggle("collapsed", folded);
+      kind.item.classList.toggle("running", running > 0);
+      kind.item.style.paddingLeft = `${20 + indent}px`;
+      // A folded heading still says when an agent inside wants you.
+      const marks = members.map(attention);
+      kind.item.dataset.attention = !folded ? "" : marks.includes("asking") ? "asking" : marks.includes("unread") ? "unread" : "";
+      setText(kind.name, heading);
+      setText(kind.count, running > 0 ? `${running} of ${members.length} running` : String(members.length));
+      nodes.push(kind.item);
+    }
+    if (byType && folded) continue;
     let entry = row.agentRows.get(agent.id);
     if (!entry) {
       const item = el("li", "agent");
@@ -1309,17 +1374,13 @@ function updateAgents(row: AgentList, indent = 0) {
     }
     entry.item.classList.toggle("selected", isFollowed(row.info.id, agent.id));
     entry.item.classList.toggle("running", agent.status === "running");
-    entry.item.dataset.attention =
-      row.info.claude?.waiting && row.info.claude.waiting_agent === agent.id
-        ? "asking"
-        : unreadAgents.has(`${conversation}:${agent.id}`)
-          ? "unread"
-          : "";
-    const type = agent.agent_type ?? "agent";
-    entry.item.style.paddingLeft = `${22 + indent + (Math.max(1, agent.depth) - 1) * 12}px`;
+    entry.item.dataset.attention = attention(agent);
+    const type = typeOf(agent);
+    // Under a heading every agent sits one step in: who started whom is not known there.
+    entry.item.style.paddingLeft = `${22 + indent + (byType ? 12 : (Math.max(1, agent.depth) - 1) * 12)}px`;
     entry.marker.dataset.state = agent.status === "running" ? "busy" : agent.status;
     setText(entry.title, agent.description ?? type);
-    setText(entry.sub, agent.activity ? `${type} · ${agent.activity}` : type);
+    setText(entry.sub, byType ? (agent.activity ?? type) : agent.activity ? `${type} · ${agent.activity}` : type);
     entry.item.title = [agent.activity, modelLine(agent).text].filter(Boolean).join("\n");
     setText(entry.count, agent.tools > 0 ? String(agent.tools) : "");
     entry.count.title = `${agent.tools} tool calls`;

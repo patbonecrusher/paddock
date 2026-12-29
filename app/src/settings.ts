@@ -22,6 +22,8 @@ export interface Settings {
   notifyFinished: boolean;
   /** Show how full the context is as a line on each card. */
   contextLine: boolean;
+  /** List a session's subagents under a heading per agent type once there are several. */
+  groupAgents: boolean;
   /** Names given to sidebar projects, by repository folder ("" is Other). */
   projectNames: Record<string, string>;
 }
@@ -43,6 +45,7 @@ export const DEFAULTS: Settings = {
   notifyAsking: true,
   notifyFinished: true,
   contextLine: true,
+  groupAgents: true,
   projectNames: {},
 };
 
@@ -65,6 +68,7 @@ export function normalize(raw: unknown): Settings {
     notifyAsking: flag(r.notifyAsking, DEFAULTS.notifyAsking),
     notifyFinished: flag(r.notifyFinished, DEFAULTS.notifyFinished),
     contextLine: flag(r.contextLine, DEFAULTS.contextLine),
+    groupAgents: flag(r.groupAgents, DEFAULTS.groupAgents),
     projectNames: Object.fromEntries(
       Object.entries(r.projectNames && typeof r.projectNames === "object" ? r.projectNames : {}).filter(
         ([, name]) => typeof name === "string" && name.trim() !== "",

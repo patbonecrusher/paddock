@@ -497,12 +497,13 @@ test.describe("session rows", () => {
     await expect(page.locator("#sessions > li.session")).toHaveCount(2);
     expect(await daemon.calls("create_session")).toEqual([{ cwd: ALPHA, paneOf: null }]);
     await expect(page.locator("#sessions > li.session").nth(1)).toHaveClass(/active/);
-    expect(await shownIds(page)).toEqual(["t1"]);
+    // The terminal comes up a moment after the row does.
+    await expect.poll(() => shownIds(page)).toEqual(["t1"]);
     await expect(project(page, "alpha").locator(".count")).toHaveText("2");
 
     await page.keyboard.press(shortcut("t"));
     await expect(page.locator("#sessions > li.session")).toHaveCount(3);
-    expect(await shownIds(page)).toEqual(["t2"]);
+    await expect.poll(() => shownIds(page)).toEqual(["t2"]);
   });
 
   test("with no sessions the window offers to start one", async ({ page }) => {
@@ -695,6 +696,58 @@ test.describe("subagents", () => {
     // When its last subagent goes, so does the space under the split.
     await daemon.update("s1", { claude: { session_id: "conversation-s1", name: null, status: "idle", waiting: null, activity: null, agents: [] } });
     await expect(lead.locator("li.nest")).toHaveCount(0);
+  });
+
+  test("six or more subagents of several types are listed under a heading per type", async ({ page }) => {
+    const kinds = (page: Page) => row(page, "lead").locator("li.kind");
+    const mixed = [
+      agent("i1", "running", { agent_type: "ios-developer" }),
+      agent("t1", "done", { agent_type: "test-runner" }),
+      agent("i2", "done", { agent_type: "ios-developer", depth: 2 }),
+      agent("e1", "running", { agent_type: null }),
+      agent("t2", "done", { agent_type: "test-runner" }),
+    ];
+    const daemon = await openMain(page, { sessions: withAgents(mixed) });
+    // Five are one plain list, in the order they started.
+    await expect(agents(page).locator(".title")).toHaveText(["task i1", "task t1", "task i2", "task e1", "task t2"]);
+    await expect(kinds(page)).toHaveCount(0);
+
+    const six = [...mixed, agent("i3", "running", { agent_type: "ios-developer", activity: "Bash: xcodebuild" })];
+    const info = { session_id: "conversation-c1", name: null, status: "working", waiting: null, activity: null };
+    await daemon.update("c1", { claude: { ...info, agents: six } });
+    await expect(kinds(page).locator(".name")).toHaveText(["ios-developer", "test-runner", "agent"]);
+    await expect(kinds(page).locator(".count")).toHaveText(["2 of 3 running", "2", "1 of 1 running"]);
+    await expect(agents(page).locator(".title")).toHaveText(["task i1", "task i2", "task i3", "task t1", "task t2", "task e1"]);
+    // The heading names the type, so the line under an agent only says what it is doing.
+    await expect(agents(page).nth(2).locator(".sub")).toHaveText("Bash: xcodebuild");
+    const lefts = await agents(page).evaluateAll((items) => items.map((i) => (i as HTMLElement).style.paddingLeft));
+    expect(new Set(lefts).size).toBe(1);
+
+    // A heading folds its agents away, and stays folded through updates.
+    await kinds(page).first().click();
+    await expect(kinds(page).first()).toHaveClass(/collapsed/);
+    await expect(agents(page).locator(".title")).toHaveText(["task t1", "task t2", "task e1"]);
+    await daemon.update("c1", { claude: { ...info, agents: six.map((a) => ({ ...a, tools: 1 })) } });
+    await expect(agents(page).locator(".title")).toHaveText(["task t1", "task t2", "task e1"]);
+    // Folded, it still says when one of its agents asks for something.
+    await daemon.update("c1", { claude: { ...info, waiting: "permission", waiting_agent: "i3", agents: six } });
+    await expect(kinds(page).first()).toHaveAttribute("data-attention", "asking");
+    await kinds(page).first().click();
+    await expect(kinds(page).first()).toHaveAttribute("data-attention", "");
+    await expect(agents(page)).toHaveCount(6);
+
+    // One type needs no heading.
+    await daemon.update("c1", { claude: { ...info, agents: six.map((a) => ({ ...a, agent_type: "ios-developer" })) } });
+    await expect(kinds(page)).toHaveCount(0);
+    await expect(agents(page)).toHaveCount(6);
+  });
+
+  test("grouping subagents by type can be turned off in Settings", async ({ page }) => {
+    const types = ["a", "b", "a", "b", "a", "b"];
+    const sessions = withAgents(types.map((t, i) => agent(`r${i}`, "running", { agent_type: t })));
+    await openMain(page, { sessions, settings: { groupAgents: false } });
+    await expect(agents(page).locator(".title")).toHaveText(["task r0", "task r1", "task r2", "task r3", "task r4", "task r5"]);
+    await expect(row(page, "lead").locator("li.kind")).toHaveCount(0);
   });
 
   test("clicking a subagent opens its transcript, and a message for it goes through the coordinator", async ({ page }) => {

@@ -8,7 +8,7 @@ import { SYSTEM, THEMES, applyTheme, onSystemAppearance, resolveTheme, type Them
 
 const texts = ["fontFamily"] as const;
 const numbers = ["fontSize", "scrollback", "uiFontSize"] as const;
-const checks = ["cursorBlink", "notifyAsking", "notifyFinished", "contextLine"] as const;
+const checks = ["cursorBlink", "notifyAsking", "notifyFinished", "contextLine", "groupAgents"] as const;
 const input = (id: string) => document.getElementById(id) as HTMLInputElement;
 
 let current: Settings = { ...DEFAULTS };

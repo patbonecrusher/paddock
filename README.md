@@ -33,7 +33,8 @@ place of ⌘, Ctrl+Shift+Alt+D splits down, and Ctrl+Alt+Shift with an arrow mov
   reboot each session comes back in its directory with its scrollback, and a session that was running Claude Code
   resumes that conversation.
 - **Every subagent in view.** The sidebar lists the subagents of each Claude Code session with what each is doing,
-  its tool-call count, model and context use. Click one to read its transcript live.
+  its tool-call count, model and context use. Click one to read its transcript live. Six or more of several agent
+  types are listed under a foldable heading per type (Settings > Sidebar turns this off).
 - **Workers you can talk to.** A coordinating Claude can start workers with the bundled `paddock` command: separate
   Claude Code sessions, each in its own terminal, nested under the coordinator. Open one and type to it directly.
   `paddock spawn --worktree BRANCH --handoff FILE` gives a worker its own git worktree and a `handoff.md` to start from.

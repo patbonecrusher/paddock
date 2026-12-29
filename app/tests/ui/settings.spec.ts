@@ -317,7 +317,7 @@ test.describe("general", () => {
     await expect(page.locator("#fontSize")).toHaveValue("13");
     await expect(page.locator("#scrollback")).toHaveValue("10000");
     await expect(page.locator("#uiFontSize")).toHaveValue("12");
-    for (const id of ["cursorBlink", "notifyAsking", "notifyFinished", "contextLine"]) {
+    for (const id of ["cursorBlink", "notifyAsking", "notifyFinished", "contextLine", "groupAgents"]) {
       await expect(page.locator(`#${id}`)).toBeChecked();
     }
   });
@@ -380,6 +380,7 @@ test.describe("general", () => {
       notifyAsking: true,
       notifyFinished: true,
       contextLine: true,
+      groupAgents: true,
       projectNames,
     });
   });
